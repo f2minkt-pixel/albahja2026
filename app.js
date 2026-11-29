@@ -707,8 +707,12 @@
       var pres = regs.filter(function (r) { return r.checkin === AB.PRESENT; }), gone = regs.filter(function (r) { return r.checkin === AB.CHECKED_OUT; });
       var notIn = regs.filter(function (r) { return r.checkin !== AB.PRESENT && r.checkin !== AB.CHECKED_OUT; });
       var guests = pres.reduce(function (n, r) { return n + (Number(r.guests) || 0); }, 0);
-      out.sections.push({ h: 'Summary', cols: ['Registered', 'Checked in now', 'People with them', 'Headcount now', 'Not present', 'Checked out'],
-        rows: [[regs.length, pres.length, guests, pres.length + guests, notIn.length, gone.length]] });
+      var walks = D.walkIns || [], walkNow = walkCount(walks);
+      out.sections.push({ h: 'Summary', cols: ['Registered', 'Checked in now', 'People with them', 'Not registered here now', 'Headcount now', 'Not present', 'Checked out'],
+        rows: [[regs.length, pres.length, guests, walkNow, pres.length + guests + walkNow, notIn.length, gone.length]] });
+      out.sections.push({ h: 'Not registered people (' + walkNow + ' here now, ' + walks.reduce(function (n, w) { return n + (Number(w.count) || 0); }, 0) + ' in total)',
+        cols: ['#', 'People', 'Note', 'Arrived', 'Added by', 'Left', 'Marked by'],
+        rows: walks.map(function (w, i) { return [i + 1, w.count, w.note || '', hm(w.inAt), w.inBy || '', hm(w.outAt), w.outBy || '']; }) });
       var att = function (r, i) { return [i + 1, r.chest, r.name, r.gender, r.cls, r.phone, Number(r.guests) || 0, hm(r.checkinAt), r.checkinBy || '', hm(r.checkoutAt), r.checkoutBy || '', String(r.notes || '').replace(/\n/g, ' | ')]; };
       var ac = ['#', 'Chest', 'Name', 'Gender', 'Class', 'Phone', 'With them', 'In', 'By', 'Out', 'By', 'Notes'];
       out.sections.push({ h: 'Checked in now (' + pres.length + ')', cols: ac, rows: pres.map(att) });
@@ -824,7 +828,7 @@
       fld('Check-in code', 'code', 'type="password" inputmode="numeric" autocomplete="off" required'), 'Open check-in desk');
     view.innerHTML = head('Check-in desk', 'Check In', 'Search by chest number, name or phone. You can mark attendance and add notes — registration details stay locked.', s) +
       '<div class="stats" id="vStats"></div>' + secSeg(V.sec, 'vSec') + '<div class="bigsearch" style="margin-bottom:12px"><input class="in" id="vq" type="search" inputmode="search" placeholder="Chest no., name or phone" value="' + esc(V.q) + '" autocomplete="off"></div>' +
-      '<div class="row" style="margin-bottom:14px"><div class="seg" id="vShow">' + [['', 'All'], [AB.PRESENT, 'Present'], [AB.ABSENT, 'Not Present'], [AB.CHECKED_OUT, 'Checked out']].map(function (x) {
+      '<div class="row" style="margin-bottom:14px"><div class="seg" id="vShow">' + [['', 'All'], [AB.PRESENT, 'Present'], [AB.ABSENT, 'Not Present'], [AB.CHECKED_OUT, 'Checked out'], ['walk', 'Not registered']].map(function (x) {
         return '<button data-show="' + x[0] + '" class="' + (V.show === x[0] ? 'on' : '') + '">' + x[1] + '</button>';
       }).join('') + '</div><span class="count grow" id="vCount" style="margin:0;text-align:right"></span></div>' +
       '<div class="list" id="vList"><div class="loading"><span class="spin dark"></span></div></div>';
@@ -842,16 +846,70 @@
         r.guests = res.guests; toast('Chest ' + g + ' · ' + res.guests + ' with them'); paintVolunteer();
       });
     };
-    view.onkeydown = function (e) { if (e.key === 'Enter' && e.target.dataset.notefor) { e.preventDefault(); addNote(e.target.dataset.notefor, s); } };
+    view.onkeydown = function (e) {
+      if (e.key === 'Enter' && e.target.dataset.notefor) { e.preventDefault(); addNote(e.target.dataset.notefor, s); }
+      if (e.key === 'Enter' && (e.target.id === 'wCount' || e.target.id === 'wNote')) { e.preventDefault(); addWalkIn(s); }
+    };
     view.onclick = function (e) {
       var sc = pickSec(e, 'vSec'); if (sc != null) { V.sec = sc; paintVolunteer(); return; }
       var sh = e.target.closest('[data-show]'); if (sh) { V.show = sh.dataset.show; $$('#vShow button').forEach(function (b) { b.classList.toggle('on', b === sh); }); paintVolunteer(); return; }
       var co = e.target.closest('[data-checkout]'); if (co) { checkOut(co, s); return; }
       var tg = e.target.closest('[data-toggle]'); if (tg) { toggleCheckin(tg, s); return; }
-      var an = e.target.closest('[data-addnote]'); if (an) addNote(an.dataset.addnote, s);
+      var an = e.target.closest('[data-addnote]'); if (an) { addNote(an.dataset.addnote, s); return; }
+      if (e.target.closest('#wAdd')) { addWalkIn(s); return; }
+      var wq = e.target.closest('[data-wstep]'); if (wq) { var wc = $('#wCount'); wc.value = Math.max(1, Math.min(100, (Number(wc.value) || 1) + Number(wq.dataset.wstep))); return; }
+      var wo = e.target.closest('[data-wout]'); if (wo) { walkAct('walkOut', wo, s); return; }
+      var wd = e.target.closest('[data-wdel]'); if (wd) { if (confirm('Remove this entry? Use this only for a mistake.')) walkAct('walkDelete', wd, s); return; }
+      if (e.target.closest('#wGo')) { V.show = 'walk'; $$('#vShow button').forEach(function (b) { b.classList.toggle('on', b.dataset.show === 'walk'); }); paintVolunteer(); }
     };
     loadData(s).then(paintVolunteer);
     every(function () { loadData(s).then(function () { if (!editingIn($('#vList'))) paintVolunteer(); else updateBadges(); }); });
+  }
+  function walkCount(walks) { return (walks || []).reduce(function (n, w) { return n + (w.outAt ? 0 : Number(w.count) || 0); }, 0); }
+  function paintWalkIns(walks) {
+    var here = walks.filter(function (w) { return !w.outAt; }), left = walks.filter(function (w) { return w.outAt; });
+    var t = function (v) { return esc(String(v || '').slice(11, 16)); };
+    var row = function (w) {
+      return '<div class="place" style="gap:10px;flex-wrap:wrap"><div class="chest" style="min-width:52px;text-align:center">' + esc(w.count) + '</div>' +
+        '<div class="nm grow" style="min-width:150px"><b>' + (w.note ? esc(w.note) : 'Not registered') + '</b><span>Arrived ' + t(w.inAt) + ' · added by ' + esc(w.inBy) +
+        (w.outAt ? ' · left ' + t(w.outAt) + ' (' + esc(w.outBy) + ')' : '') + '</span></div>' +
+        (w.outAt ? '<span class="badge">Left</span>' : '<button class="btn sm" data-wout="' + esc(w.id) + '">Left</button>') +
+        '<button class="btn sm ghost" data-wdel="' + esc(w.id) + '" title="Remove (mistake)">✕</button></div>';
+    };
+    $('#vCount').textContent = walkCount(walks) + ' not registered here now';
+    $('#vList').innerHTML = '<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 4px">Add people who are not registered</h3>' +
+      '<p class="small muted" style="margin:0 0 10px">Parents, visitors or guests arriving without a chest number. They count in the headcount until you tap <b>Left</b>.</p>' +
+      '<div class="row" style="gap:8px;flex-wrap:wrap;align-items:stretch">' +
+      '<div class="row" style="gap:4px"><button type="button" class="btn sm ghost" data-wstep="-1">−</button>' +
+      '<input class="in" id="wCount" type="number" inputmode="numeric" min="1" max="100" value="1" style="width:72px;text-align:center"><button type="button" class="btn sm ghost" data-wstep="1">+</button></div>' +
+      '<input class="in grow" id="wNote" maxlength="100" placeholder="Note (optional) e.g. family of Ahmed, visitors" style="min-width:180px">' +
+      '<button type="button" class="btn" id="wAdd">Add</button></div></div>' +
+      (here.length ? '<h3 style="margin:6px 0 8px">Here now (' + walkCount(walks) + ' people)</h3>' + here.slice().reverse().map(row).join('') : '<div class="empty">No unregistered people here right now.</div>') +
+      (left.length ? '<h3 style="margin:16px 0 8px">Left</h3>' + left.slice().reverse().map(row).join('') : '');
+  }
+  function addWalkIn(s) {
+    var c = $('#wCount'), n = $('#wNote'), b = $('#wAdd');
+    if (!c || b.disabled) return;
+    var count = Number(c.value);
+    if (!(count >= 1 && count <= 100)) { toast('Number of people must be from 1 to 100.', true); return; }
+    b.disabled = true; b.innerHTML = '<span class="spin"></span>';
+    api('walkIn', { token: s.token, count: count, note: n.value }).then(function (res) {
+      if (!res.ok) { b.disabled = false; b.textContent = 'Add'; toast(res.error, true); if (res.auth) { setSession(s.role, null); route(); } return; }
+      (D.walkIns = D.walkIns || []).push(res.walkIn);
+      toast(count + (count === 1 ? ' person' : ' people') + ' added (not registered)');
+      paintVolunteer();
+    });
+  }
+  function walkAct(action, btn, s) {
+    var id = btn.dataset.wout || btn.dataset.wdel;
+    if (btn.disabled) return; btn.disabled = true; btn.innerHTML = '<span class="spin dark"></span>';
+    api(action, { token: s.token, id: id }).then(function (res) {
+      if (!res.ok) { toast(res.error, true); loadData(s).then(paintVolunteer); return; }
+      D.walkIns = (D.walkIns || []).filter(function (w) { return w.id !== id; });
+      if (res.walkIn) D.walkIns.push(res.walkIn);
+      toast(action === 'walkOut' ? 'Marked as left' : 'Entry removed');
+      paintVolunteer();
+    });
   }
   function paintVolunteer() {
     if (!D || !$('#vList')) return;
@@ -859,10 +917,13 @@
     var pres = regs.filter(function (r) { return r.checkin === AB.PRESENT; }).length;
     var outs = regs.filter(function (r) { return r.checkin === AB.CHECKED_OUT; }).length;
     var withThem = regs.reduce(function (n, r) { return n + (r.checkin === AB.PRESENT ? (Number(r.guests) || 0) : 0); }, 0);
+    var walks = D.walkIns || [], walkNow = walkCount(walks);
     $('#vStats').innerHTML = '<div class="stat g"><b>' + pres + '</b><span>Students checked in now</span></div>' +
-      '<div class="stat y"><b>' + (pres + withThem) + '</b><span>Headcount now<br><small>' + pres + ' students + ' + withThem + ' with them</small></span></div>' +
+      '<div class="stat y"><b>' + (pres + withThem + walkNow) + '</b><span>Headcount now<br><small>' + pres + ' students + ' + withThem + ' with them + ' + walkNow + ' not registered</small></span></div>' +
+      '<button type="button" class="stat" id="wGo" style="cursor:pointer;text-align:left;font:inherit"><b>' + walkNow + '</b><span>Not registered here now<br><small>Tap to add</small></span></button>' +
       '<div class="stat r"><b>' + (regs.length - pres - outs) + '</b><span>Not present</span></div>' +
       '<div class="stat"><b>' + outs + '</b><span>Checked out</span></div><div class="stat"><b>' + regs.length + '</b><span>Registered</span></div>';
+    if (V.show === 'walk') { paintWalkIns(walks); return; }
     var q = V.q.trim().toLowerCase(), qd = q.replace(/\D/g, '');
     var list = regs.filter(function (r) {
       if (V.show && r.checkin !== V.show) return false;
