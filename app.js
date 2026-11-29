@@ -684,11 +684,12 @@
           rows: en.map(function (a, i) { return kind === 'screening' ? [i + 1, a.chest, a.name, a.cls, ciTxt(a.checkin), a.screening] : [i + 1, a.chest, a.name, a.cls, ciTxt(a.checkin), '']; }) });
       });
     } else if (kind === 'programwise') {
-      out.title = prog ? prog + ' - registrations' : 'Program-wise registrations';
+      var catF = prog === '*Arts' ? 'Arts' : prog === '*Sports' ? 'Sports' : '';
+      out.title = catF ? 'All ' + catF + ' - registrations' : prog ? prog + ' - registrations' : 'Program-wise registrations';
       var pst = {};
       AB.programList(D.assignments || [], D.scores || null, D.programStatus || []).forEach(function (x) { pst[x.program + '|' + x.section + '|' + x.group] = x.status; });
       var byP = {};
-      ens.filter(function (a) { return !prog || a.program === prog; }).forEach(function (a) { (byP[a.program] = byP[a.program] || []).push(a); });
+      ens.filter(function (a) { return !prog || (catF ? a.category === catF : a.program === prog); }).forEach(function (a) { (byP[a.program] = byP[a.program] || []).push(a); });
       AB.allPrograms().forEach(function (pn) {
         var en = byP[pn]; if (!en) return;
         en.sort(function (a, b) { return AB.SECTIONS.indexOf(AB.sectionOf(a)) - AB.SECTIONS.indexOf(AB.sectionOf(b)) || AB.ALL_GROUPS.indexOf(AB.compGroup(a)) - AB.ALL_GROUPS.indexOf(AB.compGroup(b)) || Number(a.chest) - Number(b.chest); });
@@ -744,9 +745,13 @@
     m.innerHTML = '<div class="card" style="max-width:560px"><div class="row" style="margin-bottom:6px"><h3 class="grow">⬇ Downloads</h3><button type="button" class="btn sm ghost" data-close>Close</button></div>' +
       '<p class="small muted" style="margin:0 0 10px">PDF has the logos and a Remarks column to write in. Excel opens in Excel / Google Sheets.' + (sec ? ' Showing <b>' + esc(sec) + '</b> only (from the Show buttons).' : '') + '</p>' +
       REPORTS.filter(function (r) { return r[0] !== 'results' || (isAdmin && D.scores); }).map(function (r) {
-        var pick = r[0] !== 'programwise' ? '' : '<select id="dlProg" style="flex-basis:100%;margin:2px 0 4px"><option value="">All programs</option>' +
-          AB.allPrograms().filter(function (pn) { return (D.assignments || []).some(function (a) { return a.program === pn && (!sec || AB.sectionOf(a) === sec); }); })
-            .map(function (pn) { return '<option>' + esc(pn) + '</option>'; }).join('') + '</select>';
+        var has = function (pn, cat) { return (D.assignments || []).some(function (a) { return a.program === pn && a.category === cat && (!sec || AB.sectionOf(a) === sec); }); };
+        var grp = function (cat) {
+          var ps = AB.allPrograms().filter(function (pn) { return has(pn, cat); });
+          return ps.length ? '<optgroup label="' + cat + ' — one program">' + ps.map(function (pn) { return '<option value="' + esc(pn) + '">' + esc(pn) + '</option>'; }).join('') + '</optgroup>' : '';
+        };
+        var pick = r[0] !== 'programwise' ? '' : '<select id="dlProg" style="flex-basis:100%;margin:2px 0 4px"><option value="">All programs (Arts + Sports)</option>' +
+          '<option value="*Arts">All Arts</option><option value="*Sports">All Sports</option>' + grp('Arts') + grp('Sports') + '</select>';
         return '<div class="place" style="border-top:1px solid var(--line);border-radius:0;padding:10px 2px;gap:8px;flex-wrap:wrap"><div class="nm" style="min-width:180px"><b>' + r[1] + '</b><span>' + r[2] + '</span></div>' + pick +
           '<button class="btn sm" data-rep="' + r[0] + '" data-fmt="pdf">PDF</button><button class="btn sm ghost" data-rep="' + r[0] + '" data-fmt="csv">Excel</button></div>';
       }).join('') + '</div>';
