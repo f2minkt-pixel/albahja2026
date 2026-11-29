@@ -648,6 +648,7 @@
   // ===================== DOWNLOADS (PDF with logos + Excel/CSV) =====================
   var REPORTS = [
     ['students', 'Student list', 'Every student with class, group, phone, items and check-in'],
+    ['programwise', 'Program-wise registrations', 'Pick one program or all: every registered student with check-in, screening and program status'],
     ['screening', 'Screening list (Arts)', 'Arts entries by program with screening status'],
     ['programs', 'Program sheets', 'Every Arts & Sports program, participants by section and age group'],
     ['attendance', 'Attendance', 'Present / not present / checked out, times, people with them, notes'],
@@ -658,7 +659,7 @@
   function ciTxt(st) { return st === AB.PRESENT ? 'Present' : st === AB.CHECKED_OUT ? 'Checked out' : 'Not present'; }
   function hm(t) { return t ? String(t).slice(5, 16) : ''; }
   /** Builds a report as { title, sections:[{ h, cols, rows, remarks }] }. sec = Boys/Girls/Rawdha filter. */
-  function buildReport(kind, sec) {
+  function buildReport(kind, sec, prog) {
     var regs = (D.registrations || []).filter(function (r) { return !sec || AB.sectionOf(r) === sec; })
       .sort(function (a, b) { return Number(a.chest) - Number(b.chest); });
     var ens = (D.assignments || []).filter(function (a) { return !sec || AB.sectionOf(a) === sec; });
@@ -681,6 +682,24 @@
         out.sections.push({ h: p[0] + ' · ' + p[1] + (p[1] === 'Rawdha' ? '' : ' · ' + shortGroup(p[2])) + ' (' + en.length + ')', remarks: true,
           cols: kind === 'screening' ? ['#', 'Chest', 'Name', 'Class', 'Check-in', 'Screening'] : ['#', 'Chest', 'Name', 'Class', 'Check-in', 'Score'],
           rows: en.map(function (a, i) { return kind === 'screening' ? [i + 1, a.chest, a.name, a.cls, ciTxt(a.checkin), a.screening] : [i + 1, a.chest, a.name, a.cls, ciTxt(a.checkin), '']; }) });
+      });
+    } else if (kind === 'programwise') {
+      out.title = prog ? prog + ' - registrations' : 'Program-wise registrations';
+      var pst = {};
+      AB.programList(D.assignments || [], D.scores || null, D.programStatus || []).forEach(function (x) { pst[x.program + '|' + x.section + '|' + x.group] = x.status; });
+      var byP = {};
+      ens.filter(function (a) { return !prog || a.program === prog; }).forEach(function (a) { (byP[a.program] = byP[a.program] || []).push(a); });
+      AB.allPrograms().forEach(function (pn) {
+        var en = byP[pn]; if (!en) return;
+        en.sort(function (a, b) { return AB.SECTIONS.indexOf(AB.sectionOf(a)) - AB.SECTIONS.indexOf(AB.sectionOf(b)) || AB.ALL_GROUPS.indexOf(AB.compGroup(a)) - AB.ALL_GROUPS.indexOf(AB.compGroup(b)) || Number(a.chest) - Number(b.chest); });
+        var arts = en[0].category === 'Arts';
+        var done = en.filter(function (a) { return pst[pn + '|' + AB.sectionOf(a) + '|' + AB.compGroup(a)] === 'Completed'; }).length;
+        out.sections.push({ h: pn + ' · ' + en[0].category + ' (' + en.length + ' registered' + (done ? ', ' + (done === en.length ? 'completed' : done + ' completed') : '') + ')', remarks: true,
+          cols: ['#', 'Chest', 'Name', 'Section', 'Class', 'Group', 'Check-in'].concat(arts ? ['Screening'] : []).concat(['Program status']),
+          rows: en.map(function (a, i) {
+            var sc = AB.sectionOf(a);
+            return [i + 1, a.chest, a.name, sc, a.cls, sc === 'Rawdha' ? '' : shortGroup(a.group), ciTxt(a.checkin)].concat(arts ? [a.screening || ''] : []).concat([pst[pn + '|' + sc + '|' + AB.compGroup(a)] || 'Pending']);
+          }) });
       });
     } else if (kind === 'attendance') {
       out.title = 'Attendance';
@@ -725,14 +744,17 @@
     m.innerHTML = '<div class="card" style="max-width:560px"><div class="row" style="margin-bottom:6px"><h3 class="grow">⬇ Downloads</h3><button type="button" class="btn sm ghost" data-close>Close</button></div>' +
       '<p class="small muted" style="margin:0 0 10px">PDF has the logos and a Remarks column to write in. Excel opens in Excel / Google Sheets.' + (sec ? ' Showing <b>' + esc(sec) + '</b> only (from the Show buttons).' : '') + '</p>' +
       REPORTS.filter(function (r) { return r[0] !== 'results' || (isAdmin && D.scores); }).map(function (r) {
-        return '<div class="place" style="border-top:1px solid var(--line);border-radius:0;padding:10px 2px;gap:8px;flex-wrap:wrap"><div class="nm" style="min-width:180px"><b>' + r[1] + '</b><span>' + r[2] + '</span></div>' +
+        var pick = r[0] !== 'programwise' ? '' : '<select id="dlProg" style="flex-basis:100%;margin:2px 0 4px"><option value="">All programs</option>' +
+          AB.allPrograms().filter(function (pn) { return (D.assignments || []).some(function (a) { return a.program === pn && (!sec || AB.sectionOf(a) === sec); }); })
+            .map(function (pn) { return '<option>' + esc(pn) + '</option>'; }).join('') + '</select>';
+        return '<div class="place" style="border-top:1px solid var(--line);border-radius:0;padding:10px 2px;gap:8px;flex-wrap:wrap"><div class="nm" style="min-width:180px"><b>' + r[1] + '</b><span>' + r[2] + '</span></div>' + pick +
           '<button class="btn sm" data-rep="' + r[0] + '" data-fmt="pdf">PDF</button><button class="btn sm ghost" data-rep="' + r[0] + '" data-fmt="csv">Excel</button></div>';
       }).join('') + '</div>';
     document.body.appendChild(m);
     m.onclick = function (e) {
       if (e.target === m || e.target.closest('[data-close]')) { m.remove(); return; }
       var b = e.target.closest('[data-rep]'); if (!b) return;
-      var rep = buildReport(b.dataset.rep, sec);
+      var rep = buildReport(b.dataset.rep, sec, b.dataset.rep === 'programwise' ? ($('#dlProg', m) || {}).value || '' : '');
       if (!rep.sections.some(function (x) { return x.rows.length; })) { toast('Nothing to download yet.', true); return; }
       if (b.dataset.fmt === 'csv') downloadCSV(rep, sec); else { m.remove(); printReport(rep, sec); }
     };
