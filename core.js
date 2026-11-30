@@ -90,7 +90,7 @@ var AB = (function () {
     Program_Assignments: [['entry', 'Entry ID'], ['chest', 'Chest No'], ['name', 'Student Name'],
       ['gender', 'Gender'], ['cls', 'Class'], ['group', 'Group'], ['program', 'Program Name'],
       ['category', 'Category'], ['screening', 'Screening Status'], ['checkin', 'Check-In Status'],
-      ['screenedBy', 'Screened By']],
+      ['screenedBy', 'Screened By'], ['done', 'Program Done'], ['doneBy', 'Done Marked By'], ['doneAt', 'Done Time']],
     Scores: [['program', 'Program Name'], ['group', 'Group'], ['chest', 'Chest No'], ['name', 'Student Name'],
       ['judge', 'Judge Name'], ['score', 'Score'], ['remarks', 'Remarks'], ['ts', 'Timestamp'], ['team', 'Team']],
     Live_Leaderboard: [['program', 'Program Name'], ['category', 'Category'], ['gender', 'Gender'],
@@ -358,7 +358,7 @@ var AB = (function () {
       var mine = judgePrograms(s);
       out.programs = mine;
       out.assignments = assigns.filter(function (a) { return mine.indexOf(a.program) >= 0; })
-        .map(function (a) { return { entry: a.entry, chest: a.chest, gender: a.gender, cls: a.cls, group: a.group, program: a.program, category: a.category, screening: a.screening, checkin: a.checkin }; });
+        .map(function (a) { return { entry: a.entry, chest: a.chest, gender: a.gender, cls: a.cls, group: a.group, program: a.program, category: a.category, screening: a.screening, checkin: a.checkin, done: a.done, doneAt: a.doneAt }; });
       out.scores = db.load('Scores').filter(function (x) { return x.judge === s.name && mine.indexOf(x.program) >= 0; });
       out.programStatus = db.load('Program_Status').filter(function (x) { return mine.indexOf(x.program) >= 0; });
       return out;
@@ -383,6 +383,18 @@ var AB = (function () {
     if (!hit) fail('Entry not found.');
     db.save('Program_Assignments', rows);
     return { ok: true };
+  }
+
+  /** Per child: mark one entry (child + program) as Completed after they have performed, or back to Pending. */
+  function markDone(db, env, s, p) {
+    var rows = db.load('Program_Assignments'), hit = null;
+    rows.forEach(function (r) { if (same(r.entry, p.entry)) hit = r; });
+    if (!hit) fail('Entry not found.');
+    if (s.role === 'judge' && judgePrograms(s).indexOf(hit.program) < 0) fail('Your judge code is not for ' + hit.program + '.');
+    if (p.done) { hit.done = 'Completed'; hit.doneBy = s.name; hit.doneAt = env.now(); }
+    else { hit.done = ''; hit.doneBy = ''; hit.doneAt = ''; }
+    db.save('Program_Assignments', rows);
+    return { ok: true, entry: hit.entry, done: hit.done, doneBy: hit.doneBy, doneAt: hit.doneAt };
   }
 
   /** Attendance: Not Present -> Present (check in) -> Checked Out (check out); check in again if they return. */
@@ -676,7 +688,7 @@ var AB = (function () {
       .concat(CUSTOM_ARTS.map(function (n) { return { program: n, category: 'Arts' }; }));
   }
 
-  var WRITES = { register: 1, login: 1, screen: 1, checkin: 1, note: 1, score: 1, updateReg: 1, deleteReg: 1, deleteScore: 1, setStatus: 1, cleanupRawdha: 1, setGuests: 1, screenMany: 1, setJudgeCode: 1, walkIn: 1, walkOut: 1, walkDelete: 1 };
+  var WRITES = { register: 1, login: 1, screen: 1, checkin: 1, note: 1, score: 1, updateReg: 1, deleteReg: 1, deleteScore: 1, setStatus: 1, cleanupRawdha: 1, setGuests: 1, screenMany: 1, setJudgeCode: 1, walkIn: 1, walkOut: 1, walkDelete: 1, markDone: 1 };
   var ROLES = {
     data: ['admin', 'teacher', 'volunteer', 'judge'],
     screen: ['admin', 'teacher'], screenMany: ['admin', 'teacher'],
@@ -685,9 +697,10 @@ var AB = (function () {
     score: ['admin', 'judge'],
     updateReg: ['admin', 'teacher'], deleteReg: ['admin'], deleteScore: ['admin'],
     setStatus: ['admin', 'judge', 'teacher'], cleanupRawdha: ['admin'], setGuests: ['admin', 'volunteer'], setJudgeCode: ['admin'],
+    markDone: ['admin', 'teacher', 'judge'],
     walkIn: ['admin', 'volunteer'], walkOut: ['admin', 'volunteer'], walkDelete: ['admin', 'volunteer']
   };
-  var FNS = { data: data, screen: screen, screenMany: screenMany, setJudgeCode: setJudgeCode, checkin: checkin, note: note, score: score, updateReg: updateReg, deleteReg: deleteReg, deleteScore: deleteScore, setStatus: setStatus, cleanupRawdha: cleanupRawdha, setGuests: setGuests, walkIn: walkIn, walkOut: walkOut, walkDelete: walkDelete };
+  var FNS = { data: data, screen: screen, screenMany: screenMany, setJudgeCode: setJudgeCode, checkin: checkin, note: note, score: score, updateReg: updateReg, deleteReg: deleteReg, deleteScore: deleteScore, setStatus: setStatus, cleanupRawdha: cleanupRawdha, setGuests: setGuests, walkIn: walkIn, walkOut: walkOut, walkDelete: walkDelete, markDone: markDone };
 
   function handle(db, env, action, p) {
     p = p || {};

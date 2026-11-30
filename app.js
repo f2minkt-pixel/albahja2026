@@ -600,10 +600,10 @@
     $('#tCount').textContent = list.length + ' student' + (list.length === 1 ? '' : 's') + ' — tap a student to see everything';
     $('#tList').innerHTML = list.length ? list.slice(0, 200).map(function (r) {
       var en = (D.assignments || []).filter(function (a) { return String(a.chest) === String(r.chest); });
-      var sel = en.filter(function (a) { return a.screening === 'Selected for Program'; }).length;
+      var sel = en.filter(function (a) { return a.screening === 'Selected for Program'; }).length, dn = en.filter(entryDone).length;
       return '<button class="item" data-student="' + esc(r.chest) + '" style="border:0;width:100%;text-align:left;cursor:pointer">' +
         '<span class="chest">' + esc(r.chest) + '</span><div class="who"><b>' + esc(r.name) + '</b><div class="meta"><span>' + esc(r.gender) + '</span><span>' + esc(r.cls) +
-        '</span><span>' + esc(shortGroup(r.group)) + '</span><span>' + en.length + ' item' + (en.length === 1 ? '' : 's') + ' · ' + sel + ' selected</span></div></div>' +
+        '</span><span>' + esc(shortGroup(r.group)) + '</span><span>' + en.length + ' item' + (en.length === 1 ? '' : 's') + ' · ' + sel + ' selected</span><span style="color:' + (dn && dn === en.length ? 'var(--ok)' : 'inherit') + '">' + dn + ' completed · ' + (en.length - dn) + ' pending</span></div></div>' +
         '<div class="acts">' + ci(r.chest, r.checkin) + '<span class="pill">View / Edit ›</span></div></button>';
     }).join('') : '<div class="empty">No student found.</div>';
   }
@@ -615,7 +615,6 @@
     var hhmm = function (t) { return t ? esc(String(t).slice(5, 16)) : '—'; };
     var row = function (k, v) { return '<dt>' + k + '</dt><dd>' + v + '</dd>'; };
     var items = en.map(function (a) {
-      var st = statusOf(a.program, AB.sectionOf(a), AB.compGroup(a)), done = st && st.status === 'Completed';
       var res = '';
       if (D.scores) {
         var b = results.filter(function (x) { return x.program === a.program && x.gender === AB.sectionOf(a) && x.group === AB.compGroup(a); })[0];
@@ -624,7 +623,7 @@
       }
       return '<div class="place" style="border-top:1px solid var(--line);border-radius:0;padding:10px 2px;flex-wrap:wrap;gap:8px">' +
         '<div class="nm" style="min-width:160px"><b>' + esc(a.program) + '</b><span>Entry ' + esc(a.entry) + ' · ' + esc(a.category) + '</span></div>' +
-        '<span class="pill ' + (done ? 'st-3' : 'st-1') + '">' + (done ? '✓ Completed' : 'Pending') + '</span>' + res +
+        (s.role === 'admin' || s.role === 'teacher' ? entryDoneBtn(a) : '<span class="pill ' + (entryDone(a) ? 'st-3' : 'st-1') + '">' + (entryDone(a) ? '✓ Completed' : 'Pending') + '</span>') + res +
         '<select class="pill-sel st-' + stIdx(a.screening) + '" data-entry="' + esc(a.entry) + '" aria-label="Screening status for ' + esc(a.program) + '">' + opts(AB.SCREENING, a.screening) + '</select></div>';
     }).join('');
     var m = document.createElement('div'); m.className = 'modal';
@@ -645,7 +644,9 @@
     document.body.appendChild(m);
     m.onclick = function (e) {
       if (e.target === m || e.target.closest('[data-close]')) { m.remove(); return; }
-      var ed = e.target.closest('[data-editstudent]'); if (ed) { m.remove(); editReg(ed.dataset.editstudent, s); }
+      var ed = e.target.closest('[data-editstudent]'); if (ed) { m.remove(); editReg(ed.dataset.editstudent, s); return; }
+      var md = e.target.closest('[data-markdone]');
+      if (md) markDone(md, s, function () { m.remove(); openStudent(chest, s); if (current() === 'teacher') paintTeacher(); });
     };
     m.onchange = function (e) { if (e.target.dataset.entry) setScreening(e.target, s); };
   }
@@ -941,12 +942,14 @@
     $('#vCount').textContent = list.length + ' student' + (list.length === 1 ? '' : 's');
     $('#vList').innerHTML = list.length ? list.slice(0, 150).map(function (r) {
       var on = r.checkin === AB.PRESENT, gone = r.checkin === AB.CHECKED_OUT;
-      var items = AB.splitItems(r.sports).concat(AB.splitItems(r.arts));
+      var ens = (D.assignments || []).filter(function (a) { return String(a.chest) === String(r.chest); });
+      var nDone = ens.filter(entryDone).length;
       var hhmm = function (t) { return esc(String(t || '').slice(11, 16)); };
       var wait = !!inFlight[String(r.chest)], dis = wait ? ' disabled' : '';
       return '<div class="vcard"><span class="chest lg">' + esc(r.chest) + '</span><div><div class="row" style="gap:8px"><b style="font-size:16px">' + esc(r.name) + '</b>' + ci(r.chest, r.checkin) + '</div>' +
         '<div class="meta small muted" style="margin-top:3px">' + esc(r.gender) + ' · ' + esc(r.cls) + ' · ' + esc(shortGroup(r.group)) + ' · ' + esc(r.phone) + '</div>' +
-        '<div class="small" style="margin-top:6px">' + items.map(esc).join(' · ') + '</div>' +
+        '<div class="small" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:5px;align-items:center"><b style="margin-right:2px">' + nDone + ' completed · ' + (ens.length - nDone) + ' pending:</b>' +
+          ens.map(function (a) { var d = entryDone(a); return '<span class="pill ' + (d ? 'st-3' : 'st-1') + '" style="font-size:11.5px">' + (d ? '✓ ' : '') + esc(a.program) + (d ? '' : ' · pending') + '</span>'; }).join('') + '</div>' +
         ((on || gone) && r.checkinAt ? '<div class="small muted" style="margin-top:4px">' + (Number(r.guests) ? Number(r.guests) + ' with them · ' : '') + 'Checked in ' + hhmm(r.checkinAt) + ' by ' + esc(r.checkinBy) +
           (gone && r.checkoutAt ? ' · Checked out ' + hhmm(r.checkoutAt) + ' by ' + esc(r.checkoutBy) : '') + '</div>' : '') + '</div>' +
         (gone ? '<div class="tog" style="text-align:center;font-weight:600;color:var(--muted);padding:11px 0">Checked out</div>'
@@ -1064,6 +1067,7 @@
     view.onclick = function (e) {
       var g = e.target.closest('[data-g]'); if (g && !g.disabled) { J.gender = g.dataset.g; viewJudge(); return; }
       var st = e.target.closest('[data-done]'); if (st) { setProgramStatus(st, s, J.program, J.gender, st.dataset.done, st.dataset.to); return; }
+      var md = e.target.closest('[data-markdone]'); if (md) { markDone(md, s, function () { if (J.dirty) { var b = $('[data-markdone="' + md.dataset.markdone + '"]'); var a = D.assignments.filter(function (x) { return String(x.entry) === md.dataset.markdone; })[0]; if (b && a) b.outerHTML = entryDoneBtn(a); } else paintJudge(); }); return; }
       if (e.target.closest('#jSave')) saveScores(s);
     };
     view.onchange = function (e) {
@@ -1115,7 +1119,8 @@
         '<div><div class="row" style="gap:6px">' + ci(a.chest, a.checkin) +
           (team ? '<select class="pill-sel" data-team="' + esc(a.chest) + '" aria-label="Team for chest ' + esc(a.chest) + '" style="background-color:#E3F1FF;color:#1F5FAE">' +
             '<option value="">No team</option>' + TEAM_LETTERS.map(function (t) { return '<option value="' + t + '"' + (J.teams[a.chest] === t ? ' selected' : '') + '>Team ' + t + '</option>'; }).join('') + '</select>' : '') +
-          '</div>' + (m ? '<div class="small" style="margin-top:4px;color:var(--ok)">saved ' + esc(m.score) + (m.team ? ' · Team ' + esc(m.team) : '') + '</div>' : '') + '</div>' +
+          '</div>' + (m ? '<div class="small" style="margin-top:4px;color:var(--ok)">saved ' + esc(m.score) + (m.team ? ' · Team ' + esc(m.team) : '') + '</div>' : '') +
+          '<div style="margin-top:6px">' + entryDoneBtn(a) + '</div></div>' +
         '<input class="in score" data-score="' + esc(a.chest) + '" type="number" inputmode="decimal" min="0" max="100" step="0.5" placeholder="/100" value="' + (m ? esc(m.score) : '') + '" aria-label="Score for chest ' + esc(a.chest) + '">' +
         '<input class="in rm" data-remarks="' + esc(a.chest) + '" placeholder="Remarks (optional)" value="' + (m ? esc(m.remarks) : '') + '" maxlength="200"></div>';
     }).join('') : '<div class="empty">No participants for ' + esc(J.program) + ' · ' + esc(J.gender) + (J.group ? ' · ' + esc(J.group) : '') + (J.selectedOnly ? ' (selected only)' : '') + '.</div>';
@@ -1137,6 +1142,31 @@
       : '<p class="small muted" style="margin:0 0 12px">Choose a team for each chest number to get team score boxes here.</p>';
   }
   /** Program status per section + group: a Completed tag with Mark completed / Reopen (label only). */
+  /** Has this child finished this program? (marked per child, or the whole program/group marked Completed) */
+  function entryDone(a) {
+    if (a.done === 'Completed') return true;
+    var st = statusOf(a.program, AB.sectionOf(a), AB.compGroup(a));
+    return !!(st && st.status === 'Completed');
+  }
+  function entryDoneBtn(a) {
+    var own = a.done === 'Completed', all = !own && entryDone(a);
+    if (all) return '<span class="pill st-3" title="Whole program marked completed">✓ Completed</span>';
+    return own ? '<button type="button" class="pill st-3" style="border:0;cursor:pointer" data-markdone="' + esc(a.entry) + '" data-to="0" title="Tap to undo">✓ Completed</button>'
+      : '<button type="button" class="btn sm ghost" data-markdone="' + esc(a.entry) + '" data-to="1">Mark completed</button>';
+  }
+  function markDone(btn, s, after) {
+    if (btn.disabled) return;
+    var entry = btn.dataset.markdone, to = btn.dataset.to === '1';
+    var a = (D.assignments || []).filter(function (x) { return String(x.entry) === String(entry); })[0];
+    if (!to && !confirm('Undo "Completed" for chest ' + (a ? a.chest + ' · ' + a.program : entry) + '?')) return;
+    btn.disabled = true; btn.innerHTML = '<span class="spin dark"></span>';
+    api('markDone', { token: s.token, entry: entry, done: to }).then(function (res) {
+      if (!res.ok) { btn.disabled = false; toast(res.error, true); if (res.auth) { setSession(s.role, null); route(); } else after(); return; }
+      if (a) { a.done = res.done; a.doneBy = res.doneBy; a.doneAt = res.doneAt; }
+      toast('Chest ' + (a ? a.chest : '') + (to ? ' · completed' : ' · back to pending'));
+      after();
+    });
+  }
   function statusOf(program, section, group) {
     var k = AB.statusKey(program, section, group);
     return (D && D.programStatus || []).filter(function (r) { return AB.statusKey(r.program, r.section, r.group) === k; })[0];
