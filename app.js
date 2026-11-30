@@ -12,9 +12,10 @@
   }
   function progOpts(sel, all) {
     return (all ? '<option value="">' + esc(all) + '</option>' : '') +
-      '<optgroup label="Sports (Boys)">' + opts(AB.SPORTS, sel) + '</optgroup>' +
+      '<optgroup label="Sports (Boys)">' + opts(AB.SPORTS.concat(AB.CUSTOM_SPORTS), sel) + '</optgroup>' +
       '<optgroup label="Arts – Boys">' + opts(AB.ARTS_BOYS, sel) + '</optgroup>' +
-      '<optgroup label="Arts – Girls only">' + opts(AB.ARTS_GIRLS.filter(function (x) { return AB.ARTS_BOYS.indexOf(x) < 0; }), sel) + '</optgroup>';
+      '<optgroup label="Arts – Girls only">' + opts(AB.ARTS_GIRLS.filter(function (x) { return AB.ARTS_BOYS.indexOf(x) < 0; }), sel) + '</optgroup>' +
+      (AB.CUSTOM_ARTS.length ? '<optgroup label="Arts – added by teachers">' + opts(AB.CUSTOM_ARTS, sel) + '</optgroup>' : '');
   }
   if (DEMO) $('#demoBar').hidden = false;
 
@@ -24,15 +25,18 @@
     set: function (k, v) { try { localStorage.setItem('ab_' + k, JSON.stringify(v)); } catch (e) { /* private mode */ } }
   };
   var sessions = store.get('sessions', {});
+  // Programs added with "Other" (cached so judge login lists them straight away; refreshed from the server).
+  AB.setCustom(store.get('custom', []));
+  function takeCustom(r) { if (r && r.customPrograms) { AB.setCustom(r.customPrograms); store.set('custom', r.customPrograms); } return r; }
   function setSession(role, s) { if (s) sessions[role] = s; else delete sessions[role]; store.set('sessions', sessions); }
   function sessFor(role) { return sessions[role] || sessions.admin || null; }
 
   // ---------- api ----------
   function api(action, params) {
     var body = Object.assign({ action: action }, params || {});
-    if (DEMO) return new Promise(function (res) { setTimeout(function () { res(window.ABDemo.call(action, body)); }, 120); });
+    if (DEMO) return new Promise(function (res) { setTimeout(function () { res(takeCustom(window.ABDemo.call(action, body))); }, 120); });
     return fetch(CFG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
-      .then(function (r) { return r.json(); })
+      .then(function (r) { return r.json(); }).then(takeCustom)
       .catch(function () { return { ok: false, error: 'Could not reach the server. Check your internet connection and try again.' }; });
   }
   function toast(msg, bad) {
@@ -1041,7 +1045,7 @@
       '<div class="field"><label class="f" for="f_program">Program / event</label><select class="in" id="f_program" name="program">' + progOpts('', 'Select program') + '</select></div>' +
       fld('Program code <span class="muted" style="font-weight:400">(each program has its own code)</span>', 'code', 'type="password" inputmode="numeric" autocomplete="off" required'), 'Start judging');
     var isAdmin = s.role === 'admin';
-    var allowedProgs = isAdmin ? AB.allPrograms() : (D && D.programs && D.programs.length ? D.programs : (AB.codeKey(s.program) === AB.ALL_SPORTS ? AB.SPORTS : [s.program]));
+    var allowedProgs = isAdmin ? AB.allPrograms() : (D && D.programs && D.programs.length ? D.programs : (AB.codeKey(s.program) === AB.ALL_SPORTS ? AB.SPORTS.concat(AB.CUSTOM_SPORTS) : [s.program]));
     var program = allowedProgs.indexOf(J.program) >= 0 ? J.program : (isAdmin ? AB.ARTS_BOYS[0] : s.program);
     var canSwitch = allowedProgs.length > 1;
     J.program = program;
@@ -1280,7 +1284,7 @@
           var sports = p === AB.ALL_SPORTS;
           var who = {}; logs.forEach(function (l) { var lp = String(l.detail || '').replace('Program: ', ''); if (AB.codeKey(lp) === p) who[l.name + (sports ? ' (' + lp + ')' : '')] = l.ts; });
           var names = Object.keys(who);
-          return '<tr><td><b>' + esc(p) + '</b><div class="small muted">' + (sports ? 'One code for every sports event: ' + esc(AB.SPORTS.join(', ')) : esc(AB.categoryOf(p)) + ' · ' + esc(AB.gendersFor(p).join(', '))) + '</div></td>' +
+          return '<tr><td><b>' + esc(p) + '</b><div class="small muted">' + (sports ? 'One code for every sports event: ' + esc(AB.SPORTS.concat(AB.CUSTOM_SPORTS).join(', ')) : esc(AB.categoryOf(p)) + ' · ' + esc(AB.gendersFor(p).join(', '))) + '</div></td>' +
             '<td><span class="chest" style="min-width:90px;letter-spacing:2px">' + esc(c ? c.code : '—') + '</span></td>' +
             '<td class="small">' + (names.length ? names.map(function (n) { return '<div><b>' + esc(n) + '</b> <span class="muted">· last ' + esc(String(who[n]).slice(5, 16)) + '</span></div>'; }).join('') : '<span class="muted">No judge yet</span>') + '</td>' +
             '<td><button class="btn sm ghost" data-newcode="' + esc(p) + '">New code</button></td></tr>';
@@ -1371,33 +1375,55 @@
       '<p class="hint">Gender can\'t be changed. Removing an item also removes its marks.</p><div id="editErr"></div>' +
       '<div class="row" style="justify-content:flex-end"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" type="submit">Save changes</button></div></form>';
     document.body.appendChild(m);
-    var pick = { sports: AB.splitItems(r.sports), arts: AB.splitItems(r.arts) };
+    var pick = { sports: AB.splitItems(r.sports), arts: AB.splitItems(r.arts) }, typed = { sports: [], arts: [] }, MAX = AB.STAFF_MAX;
     var paintItems = function () {
-      var cls = $('[name=cls]', m).value, raw = AB.isRawdha(cls), al = AB.artsFor(r.gender, cls);
-      if (r.gender !== 'Boys' || raw) pick.sports = [];
-      pick.arts = pick.arts.filter(function (x) { return al.indexOf(x) >= 0; });
+      var cls = $('[name=cls]', m).value, raw = AB.isRawdha(cls), al = AB.artsFor(r.gender, cls).concat(AB.CUSTOM_ARTS);
+      if (r.gender !== 'Boys' || raw) { pick.sports = []; typed.sports = []; }
+      pick.arts = pick.arts.filter(function (x) { return al.indexOf(x) >= 0 || typed.arts.indexOf(x) >= 0; });
       var box = function (cat, list, title) {
-        var sel = pick[cat], full = sel.length >= AB.MAX_PER_CATEGORY;
-        return '<div class="cathead" style="margin:12px 0 8px"><h3 style="font-size:14px">' + title + '</h3><span class="counter' + (full ? ' full' : '') + '">' + sel.length + ' / 3</span></div><div class="picks">' +
+        var sel = pick[cat], full = sel.length >= MAX;
+        list = list.concat(typed[cat].filter(function (x) { return list.indexOf(x) < 0; }), sel.filter(function (x) { return list.indexOf(x) < 0 && typed[cat].indexOf(x) < 0; }));
+        return '<div class="cathead" style="margin:12px 0 8px"><h3 style="font-size:14px">' + title + '</h3><span class="counter' + (full ? ' full' : '') + '">' + sel.length + ' / ' + MAX + '</span></div><div class="picks">' +
           list.map(function (it) { var on = sel.indexOf(it) >= 0, off = !on && full;
             return '<label class="pick' + (on ? ' on' : '') + (off ? ' off' : '') + '" style="min-height:42px;padding:8px 10px;font-size:13px"><input type="checkbox" data-ecat="' + cat + '" data-eitem="' + esc(it) + '"' + (on ? ' checked' : '') + (off ? ' disabled' : '') + '>' + esc(it) + '</label>';
-          }).join('') + '</div>';
+          }).join('') + '</div>' +
+          '<div class="row" style="gap:8px;margin-top:8px"><input class="in grow" data-other="' + cat + '" maxlength="60" placeholder="Other ' + (cat === 'sports' ? 'sports' : 'arts') + ' item (not in the list)"' + (full ? ' disabled' : '') + '>' +
+          '<button type="button" class="btn sm ghost" data-otheradd="' + cat + '"' + (full ? ' disabled' : '') + '>+ Add</button></div>';
       };
-      $('#editItems', m).innerHTML = (r.gender === 'Boys' && !raw ? box('sports', AB.SPORTS, 'Sports items') : '') + box('arts', al, 'Arts items');
+      $('#editItems', m).innerHTML = (r.gender === 'Boys' && !raw ? box('sports', AB.SPORTS.concat(AB.CUSTOM_SPORTS), 'Sports items') : '') + box('arts', al, 'Arts items') +
+        '<p class="hint" style="margin-top:8px">Teachers can give up to ' + MAX + ' items in each. Use <b>Other</b> for a program that is not listed — it is added to the program list for everyone.</p>';
+    };
+    var addOther = function (cat) {
+      var inp = $('[data-other="' + cat + '"]', m); if (!inp) return;
+      var n = inp.value.replace(/[,|]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (n.length < 2) { toast('Type the program name first.', true); inp.focus(); return; }
+      var hit = AB.allPrograms().concat(typed.sports, typed.arts).filter(function (x) { return x.toLowerCase() === n.toLowerCase(); })[0];
+      if (hit && AB.allPrograms().indexOf(hit) >= 0 && (AB.categoryOf(hit) === 'Sports') !== (cat === 'sports')) { toast('"' + hit + '" is already a ' + AB.categoryOf(hit) + ' program.', true); return; }
+      n = hit || n;
+      if (pick[cat].length >= MAX) return;
+      if (AB.allPrograms().indexOf(n) < 0 && typed[cat].indexOf(n) < 0) typed[cat].push(n);
+      if (pick[cat].indexOf(n) < 0) pick[cat].push(n);
+      paintItems();
     };
     paintItems();
     m.onchange = function (e) {
       if (e.target.name === 'cls') { paintItems(); return; }
       var c = e.target.dataset.ecat; if (!c) return;
-      if (e.target.checked && pick[c].length < AB.MAX_PER_CATEGORY && pick[c].indexOf(e.target.dataset.eitem) < 0) pick[c].push(e.target.dataset.eitem);
+      if (e.target.checked && pick[c].length < MAX && pick[c].indexOf(e.target.dataset.eitem) < 0) pick[c].push(e.target.dataset.eitem);
       if (!e.target.checked) pick[c] = pick[c].filter(function (x) { return x !== e.target.dataset.eitem; });
       paintItems();
     };
-    m.onclick = function (e) { if (e.target === m || e.target.closest('[data-close]')) m.remove(); };
+    m.onkeydown = function (e) { if (e.key === 'Enter' && e.target.dataset.other) { e.preventDefault(); addOther(e.target.dataset.other); } };
+    m.onclick = function (e) {
+      if (e.target === m || e.target.closest('[data-close]')) { m.remove(); return; }
+      var oa = e.target.closest('[data-otheradd]'); if (oa) addOther(oa.dataset.otheradd);
+    };
     $('#editForm').onsubmit = function (e) {
       e.preventDefault();
       var patch = {}; $$('[name]', m).forEach(function (el) { patch[el.name] = el.value; });
       patch.sports = pick.sports; patch.arts = pick.arts;
+      var fresh = typed.sports.concat(typed.arts).filter(function (x) { return pick.sports.concat(pick.arts).indexOf(x) >= 0; });
+      if (fresh.length && !confirm('Add new program' + (fresh.length > 1 ? 's' : '') + ': ' + fresh.join(', ') + '?\nIt will be added to the program list (judges, results and downloads).')) return;
       var before = AB.splitItems(r.sports).concat(AB.splitItems(r.arts)), after = pick.sports.concat(pick.arts);
       var gone = before.filter(function (x) { return after.indexOf(x) < 0; });
       if (gone.length && !confirm('Remove ' + gone.join(', ') + ' from chest ' + r.chest + '?\nAny marks for these items will also be removed.')) return;
