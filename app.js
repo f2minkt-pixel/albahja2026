@@ -654,7 +654,7 @@
   var REPORTS = [
     ['students', 'Student list', 'Every student with class, group, phone, items and check-in'],
     ['programwise', 'Program-wise registrations', 'Pick one program or all: every registered student with check-in, screening and program status'],
-    ['screening', 'Screening list (Arts)', 'Arts entries by program with screening status'],
+    ['screening', 'Screening list (Arts)', 'All statuses, or only Confirmed Reg / Screening Pending / Need Practice / Selected for Program'],
     ['programs', 'Program sheets', 'Every Arts & Sports program, participants by section and age group'],
     ['attendance', 'Attendance', 'Present / not present / checked out, times, people with them, notes'],
     ['classwise', 'Class-wise list', 'Students grouped by Madrasa class'],
@@ -675,8 +675,13 @@
       out.sections.push({ h: regs.length + ' students', remarks: true, cols: ['#', 'Chest', 'Name', 'Gender', 'Class', 'Group', 'Parent phone', 'Items', 'Check-in'],
         rows: regs.map(function (r, i) { return [i + 1, r.chest, r.name, r.gender, r.cls, shortGroup(r.group), r.phone, items(r), ciTxt(r.checkin)]; }) });
     } else if (kind === 'screening' || kind === 'programs') {
-      out.title = kind === 'screening' ? 'Screening list (Arts)' : 'Program sheets';
+      out.title = kind === 'screening' ? 'Screening list (Arts)' + (prog ? ' - ' + prog : '') : 'Program sheets';
       var list = kind === 'screening' ? ens.filter(function (a) { return a.category === 'Arts'; }) : ens;
+      if (kind === 'screening') {
+        out.sections.push({ h: 'Summary', cols: AB.SCREENING.concat(['Total']),
+          rows: [AB.SCREENING.map(function (st) { return list.filter(function (a) { return a.screening === st; }).length; }).concat([list.length])] });
+        if (prog) list = list.filter(function (a) { return a.screening === prog; });
+      }
       var buckets = {};
       list.forEach(function (a) { var k = a.program + '|' + AB.sectionOf(a) + '|' + AB.compGroup(a); (buckets[k] = buckets[k] || []).push(a); });
       Object.keys(buckets).sort(function (x, y) {
@@ -759,7 +764,11 @@
           var ps = AB.allPrograms().filter(function (pn) { return has(pn, cat); });
           return ps.length ? '<optgroup label="' + cat + ' — one program">' + ps.map(function (pn) { return '<option value="' + esc(pn) + '">' + esc(pn) + '</option>'; }).join('') + '</optgroup>' : '';
         };
-        var pick = r[0] !== 'programwise' ? '' : '<select id="dlProg" style="flex-basis:100%;margin:2px 0 4px"><option value="">All programs (Arts + Sports)</option>' +
+        var pick = r[0] === 'screening' ? '<select id="dlScr" style="flex-basis:100%;margin:2px 0 4px"><option value="">All screening statuses</option>' +
+            AB.SCREENING.map(function (st) {
+              var n = (D.assignments || []).filter(function (a) { return a.category === 'Arts' && a.screening === st && (!sec || AB.sectionOf(a) === sec); }).length;
+              return '<option value="' + esc(st) + '">' + esc(st) + ' only (' + n + ')</option>'; }).join('') + '</select>'
+          : r[0] !== 'programwise' ? '' : '<select id="dlProg" style="flex-basis:100%;margin:2px 0 4px"><option value="">All programs (Arts + Sports)</option>' +
           '<option value="*Arts">All Arts</option><option value="*Sports">All Sports</option>' + grp('Arts') + grp('Sports') + '</select>';
         return '<div class="place" style="border-top:1px solid var(--line);border-radius:0;padding:10px 2px;gap:8px;flex-wrap:wrap"><div class="nm" style="min-width:180px"><b>' + r[1] + '</b><span>' + r[2] + '</span></div>' + pick +
           '<button class="btn sm" data-rep="' + r[0] + '" data-fmt="pdf">PDF</button><button class="btn sm ghost" data-rep="' + r[0] + '" data-fmt="csv">Excel</button></div>';
@@ -768,8 +777,9 @@
     m.onclick = function (e) {
       if (e.target === m || e.target.closest('[data-close]')) { m.remove(); return; }
       var b = e.target.closest('[data-rep]'); if (!b) return;
-      var rep = buildReport(b.dataset.rep, sec, b.dataset.rep === 'programwise' ? ($('#dlProg', m) || {}).value || '' : '');
-      if (!rep.sections.some(function (x) { return x.rows.length; })) { toast('Nothing to download yet.', true); return; }
+      var opt = b.dataset.rep === 'programwise' ? ($('#dlProg', m) || {}).value || '' : b.dataset.rep === 'screening' ? ($('#dlScr', m) || {}).value || '' : '';
+      var rep = buildReport(b.dataset.rep, sec, opt);
+      if (!rep.sections.some(function (x) { return x.rows.length && x.h !== 'Summary'; })) { toast('Nothing to download yet.', true); return; }
       if (b.dataset.fmt === 'csv') downloadCSV(rep, sec); else { m.remove(); printReport(rep, sec); }
     };
   }
