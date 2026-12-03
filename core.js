@@ -105,7 +105,8 @@ var AB = (function () {
     Program_Assignments: [['entry', 'Entry ID'], ['chest', 'Chest No'], ['name', 'Student Name'],
       ['gender', 'Gender'], ['cls', 'Class'], ['group', 'Group'], ['program', 'Program Name'],
       ['category', 'Category'], ['screening', 'Screening Status'], ['checkin', 'Check-In Status'],
-      ['screenedBy', 'Screened By'], ['done', 'Program Done'], ['doneBy', 'Done Marked By'], ['doneAt', 'Done Time']],
+      ['screenedBy', 'Screened By'], ['done', 'Program Done'], ['doneBy', 'Done Marked By'], ['doneAt', 'Done Time'],
+      ['attending', 'Attending Today'], ['attendingBy', 'Attending Set By']],
     Scores: [['program', 'Program Name'], ['group', 'Group'], ['chest', 'Chest No'], ['name', 'Student Name'],
       ['judge', 'Judge Name'], ['score', 'Score'], ['remarks', 'Remarks'], ['ts', 'Timestamp'], ['team', 'Team']],
     Live_Leaderboard: [['program', 'Program Name'], ['category', 'Category'], ['gender', 'Gender'],
@@ -378,7 +379,7 @@ var AB = (function () {
       var mine = judgePrograms(s);
       out.programs = mine;
       out.assignments = assigns.filter(function (a) { return mine.indexOf(a.program) >= 0; })
-        .map(function (a) { return { entry: a.entry, chest: a.chest, gender: a.gender, cls: a.cls, group: a.group, program: a.program, category: a.category, screening: a.screening, checkin: a.checkin, done: a.done, doneAt: a.doneAt }; });
+        .map(function (a) { return { entry: a.entry, chest: a.chest, gender: a.gender, cls: a.cls, group: a.group, program: a.program, category: a.category, screening: a.screening, checkin: a.checkin, done: a.done, doneAt: a.doneAt, attending: a.attending }; });
       out.scores = db.load('Scores').filter(function (x) { return x.judge === s.name && mine.indexOf(x.program) >= 0; });
       out.programStatus = db.load('Program_Status').filter(function (x) { return mine.indexOf(x.program) >= 0; });
       return out;
@@ -415,6 +416,19 @@ var AB = (function () {
     else { hit.done = ''; hit.doneBy = ''; hit.doneAt = ''; }
     db.save('Program_Assignments', rows);
     return { ok: true, entry: hit.entry, done: hit.done, doneBy: hit.doneBy, doneAt: hit.doneAt };
+  }
+
+  /** Check In: which of the child's programs they are taking part in today (ticked = Yes, others = No). */
+  function setAttending(db, env, s, p) {
+    var want = {}; (p.programs || []).forEach(function (x) { want[String(x)] = 1; });
+    var rows = db.load('Program_Assignments'), n = 0, yes = 0;
+    rows.forEach(function (r) {
+      if (!same(r.chest, p.chest)) return;
+      r.attending = want[r.program] ? 'Yes' : 'No'; r.attendingBy = s.name + ' ' + env.now().slice(11, 16); n++; if (want[r.program]) yes++;
+    });
+    if (!n) fail('No programs found for chest ' + p.chest + '.');
+    db.save('Program_Assignments', rows);
+    return { ok: true, chest: p.chest, attending: yes, total: n };
   }
 
   /** Attendance: Not Present -> Present (check in) -> Checked Out (check out); check in again if they return. */
@@ -781,7 +795,98 @@ var AB = (function () {
       .concat(CUSTOM_ARTS.map(function (n) { return { program: n, category: 'Arts' }; }));
   }
 
-  var WRITES = { register: 1, login: 1, screen: 1, checkin: 1, note: 1, score: 1, updateReg: 1, deleteReg: 1, deleteScore: 1, setStatus: 1, cleanupRawdha: 1, setGuests: 1, screenMany: 1, setJudgeCode: 1, walkIn: 1, walkOut: 1, walkDelete: 1, markDone: 1, setSetting: 1, renameProgram: 1, resetEvent: 1 };
+
+  // ===== Admin AI command box: Claude turns a typed request into a list of changes; admin confirms, then aiApply runs them. =====
+  var AI_ACTIONS = {
+    setStatus: 'Program status/note for one program+section+group. args: {program, section, group, status ("Not started"|"Happening"|"Completed"|"" to keep), note (string, or null to keep)}',
+    setSetting: 'args: {key: "regOpen", value: "yes"|"no"} or {key: "min:<program>", value: minutes per child (0.5-120)}',
+    renameProgram: 'Rename a program everywhere. args: {from, to}',
+    updateReg: 'Edit a student. args: {chest, patch: {name?, cls?, group?, notes?, sports? (full new list), arts? (full new list)}} - only include fields that change',
+    markDone: 'One child finished one program. args: {entry, done: true|false}',
+    screen: 'Screening status of one entry. args: {entry, status}',
+    checkin: 'Attendance. args: {chest, status: "Present"|"Not Present"|"Checked Out", note?}',
+    setJudgeCode: 'New judge code. args: {program (or "All Sports"), code ("" for random)}'
+  };
+  function aiContext(db) {
+    var regs = db.load('Registrations'), pa = db.load('Program_Assignments');
+    var progs = programList(pa, null, db.load('Program_Status')).map(function (r) {
+      return [r.program, r.category, r.section, r.group, r.entries + ' children', r.status, r.minutes + ' min/child', r.note].join(' | ');
+    });
+    var students = regs.map(function (r) { return [r.chest, r.name, r.gender, r.cls, r.group, r.checkin || ABSENT, splitItems(r.sports).concat(splitItems(r.arts)).join('; ')].join(' | '); });
+    var entries = pa.map(function (a) { return [a.entry, a.chest, a.program, a.screening, a.done || 'Pending'].join(' | '); });
+    return 'TODAY: ' + 'event Madrasa Meet. Registration is ' + (regOpen() ? 'OPEN' : 'CLOSED') + '.\n' +
+      'SECTIONS: ' + SECTIONS.join(', ') + '\nGROUPS: ' + ALL_GROUPS.join(', ') + '\nCLASSES: ' + CLASSES.join(', ') +
+      '\nSCREENING STATUSES: ' + SCREENING.join(', ') + '\nALL PROGRAMS: ' + allPrograms().join(', ') +
+      '\n\nPROGRAM GROUPS (program | category | section | group | entries | status | minutes | note):\n' + progs.join('\n') +
+      '\n\nSTUDENTS (chest | name | gender | class | group | attendance | items):\n' + students.join('\n') +
+      '\n\nENTRIES (entry id | chest | program | screening | done):\n' + entries.join('\n');
+  }
+  var AI_SCHEMA = { type: 'object', additionalProperties: false, required: ['reply', 'actions'], properties: {
+    reply: { type: 'string', description: 'Short answer to the admin in plain English (what you found / what the changes do / why something cannot be done).' },
+    actions: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['type', 'description', 'args_json'], properties: {
+      type: { type: 'string', enum: Object.keys(AI_ACTIONS) },
+      description: { type: 'string', description: 'One line the admin will read before confirming, e.g. "Chest 104 Amina: class 3 -> 4".' },
+      args_json: { type: 'string', description: 'The args object as a JSON string.' } } } } } };
+
+  /** Admin: ask Claude to plan changes. Nothing is changed here. */
+  function aiPlan(db, env, s, p) {
+    var text = clean(p.prompt, 2000);
+    if (text.length < 3) fail('Please type what you want to change.');
+    if (!env.claude) fail('AI is not set up on this server.');
+    var system = 'You help the admin of a school arts & sports day (Al Bahja Madrasa Meet) manage the event data. ' +
+      'Turn the admin\'s request into a list of changes using ONLY these action types:\n' +
+      Object.keys(AI_ACTIONS).map(function (k) { return '- ' + k + ': ' + AI_ACTIONS[k]; }).join('\n') +
+      '\nRules: use exact program names, chest numbers and entry ids from the data. One action per change (e.g. "mark all Girls Quran recitation completed" = one setStatus per group). ' +
+      'You cannot delete students, delete marks or reset the event - say so in reply and ask the admin to use the Admin buttons. ' +
+      'If the request is only a question, answer it in reply with an empty actions list. If it is unclear which student or program is meant, ask in reply and return no actions. Keep at most 60 actions.';
+    var res = env.claude({
+      model: 'claude-opus-5-5', max_tokens: 16000,
+      output_config: { effort: 'medium', format: { type: 'json_schema', schema: AI_SCHEMA } },
+      system: system,
+      messages: [{ role: 'user', content: 'EVENT DATA\n' + aiContext(db) + '\n\nADMIN REQUEST:\n' + text }]
+    });
+    if (!res) fail('AI key is missing. Add ANTHROPIC_API_KEY in Apps Script → Project Settings → Script Properties.');
+    if (res.error) fail('AI error: ' + (res.error.message || res.error.type || 'request failed'));
+    if (res.stop_reason === 'refusal') fail('The AI declined this request. Please rephrase it.');
+    if (res.stop_reason === 'max_tokens') fail('The request was too big. Please split it into smaller requests.');
+    var out = null;
+    (res.content || []).forEach(function (b) { if (b.type === 'text' && !out) { try { out = JSON.parse(b.text); } catch (e) {} } });
+    if (!out) fail('The AI reply could not be read. Please try again.');
+    var actions = (out.actions || []).slice(0, 60).map(function (a) {
+      var args = null; try { args = JSON.parse(a.args_json); } catch (e) {}
+      return { type: a.type, description: String(a.description || ''), args: args, bad: !AI_ACTIONS[a.type] || !args || typeof args !== 'object' };
+    });
+    return { ok: true, reply: String(out.reply || ''), actions: actions };
+  }
+
+  /** Admin: run the confirmed changes one by one through the normal rules. */
+  function aiApply(db, env, s, p) {
+    var list = (p.actions || []).slice(0, 60), results = [];
+    list.forEach(function (a) {
+      var r;
+      try {
+        if (!AI_ACTIONS[a.type] || !a.args || typeof a.args !== 'object') fail('Not allowed.');
+        var g = a.args, q = { token: p.token };
+        if (a.type === 'setStatus') q = { program: g.program, section: g.section, group: g.group, status: g.status, note: g.note };
+        else if (a.type === 'setSetting') q = { key: g.key, value: g.value };
+        else if (a.type === 'renameProgram') q = { from: g.from, to: g.to };
+        else if (a.type === 'updateReg') {
+          var pt = {}, src = g.patch || {};
+          ['name', 'cls', 'group', 'notes', 'sports', 'arts'].forEach(function (k) { if (src[k] != null) pt[k] = src[k]; });
+          q = { chest: g.chest, patch: pt };
+        }
+        else if (a.type === 'markDone') q = { entry: g.entry, done: !!g.done };
+        else if (a.type === 'screen') q = { entry: g.entry, status: g.status };
+        else if (a.type === 'checkin') q = { chest: g.chest, status: g.status, note: g.note };
+        else if (a.type === 'setJudgeCode') q = { program: g.program, code: g.code || '' };
+        r = FNS[a.type](db, env, s, q);
+      } catch (e) { r = { ok: false, error: e.userFacing ? e.message : 'Server error: ' + (e && e.message || e) }; }
+      results.push({ type: a.type, description: a.description, ok: !!(r && r.ok), error: r && r.error || '' });
+    });
+    return { ok: true, results: results, done: results.filter(function (x) { return x.ok; }).length };
+  }
+
+  var WRITES = { register: 1, login: 1, screen: 1, checkin: 1, note: 1, score: 1, updateReg: 1, deleteReg: 1, deleteScore: 1, setStatus: 1, cleanupRawdha: 1, setGuests: 1, screenMany: 1, setJudgeCode: 1, walkIn: 1, walkOut: 1, walkDelete: 1, markDone: 1, setSetting: 1, renameProgram: 1, resetEvent: 1, aiApply: 1, setAttending: 1 };
   var ROLES = {
     data: ['admin', 'teacher', 'volunteer', 'judge'],
     screen: ['admin', 'teacher'], screenMany: ['admin', 'teacher'],
@@ -790,10 +895,10 @@ var AB = (function () {
     score: ['admin', 'judge'],
     updateReg: ['admin', 'teacher'], deleteReg: ['admin'], deleteScore: ['admin'],
     setStatus: ['admin', 'judge', 'teacher'], cleanupRawdha: ['admin'], setGuests: ['admin', 'volunteer'], setJudgeCode: ['admin'],
-    markDone: ['admin', 'teacher', 'judge'], setSetting: ['admin'], renameProgram: ['admin'], resetEvent: ['admin'],
+    markDone: ['admin', 'teacher', 'judge'], setSetting: ['admin'], renameProgram: ['admin'], resetEvent: ['admin'], aiPlan: ['admin'], aiApply: ['admin'], setAttending: ['admin', 'volunteer'],
     walkIn: ['admin', 'volunteer'], walkOut: ['admin', 'volunteer'], walkDelete: ['admin', 'volunteer']
   };
-  var FNS = { data: data, screen: screen, screenMany: screenMany, setJudgeCode: setJudgeCode, checkin: checkin, note: note, score: score, updateReg: updateReg, deleteReg: deleteReg, deleteScore: deleteScore, setStatus: setStatus, cleanupRawdha: cleanupRawdha, setGuests: setGuests, walkIn: walkIn, walkOut: walkOut, walkDelete: walkDelete, markDone: markDone, setSetting: setSetting, renameProgram: renameProgram, resetEvent: resetEvent };
+  var FNS = { data: data, screen: screen, screenMany: screenMany, setJudgeCode: setJudgeCode, checkin: checkin, note: note, score: score, updateReg: updateReg, deleteReg: deleteReg, deleteScore: deleteScore, setStatus: setStatus, cleanupRawdha: cleanupRawdha, setGuests: setGuests, walkIn: walkIn, walkOut: walkOut, walkDelete: walkDelete, markDone: markDone, setSetting: setSetting, renameProgram: renameProgram, resetEvent: resetEvent, aiPlan: aiPlan, aiApply: aiApply, setAttending: setAttending };
 
   function handle(db, env, action, p) {
     p = p || {};

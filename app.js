@@ -85,6 +85,20 @@
     var l = ciLook(st);
     return '<span class="ci ' + l[0] + '" data-ci="' + esc(chest) + '">' + l[1] + '</span>';
   }
+  /** Attendance bar for Teacher / Judge lists: counts + tap to show only Present / Not Present / Checked out. */
+  function ciBar(list, cur, who) {
+    var n = {}; list.forEach(function (x) { var st = checkinOf(x.chest); n[st] = (n[st] || 0) + 1; });
+    var opt = [['', 'All', list.length], [AB.PRESENT, '✓ Present', n[AB.PRESENT] || 0], [AB.ABSENT, 'Not present', 0], [AB.CHECKED_OUT, 'Checked out', n[AB.CHECKED_OUT] || 0]];
+    opt[2][2] = list.length - opt[1][2] - opt[3][2];
+    return '<div class="row" style="margin:0 0 12px;gap:8px"><span class="small muted" style="font-weight:600">Attendance</span><div class="seg">' + opt.map(function (o) {
+      return '<button type="button" data-cif="' + who + '" data-v="' + esc(o[0]) + '" class="' + ((cur || '') === o[0] ? 'on' : '') + '">' + o[1] + ' <b>' + o[2] + '</b></button>';
+    }).join('') + '</div></div>';
+  }
+  function ciPass(chest, cur) { if (!cur) return true; var st = checkinOf(chest); return cur === AB.ABSENT ? st !== AB.PRESENT && st !== AB.CHECKED_OUT : st === cur; }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-cif]'); if (!b) return;
+    if (b.dataset.cif === 't') { T.ci = b.dataset.v; paintTeacher(); } else { if (J.dirty) { toast('Please submit the scores you typed first.', true); return; } J.ci = b.dataset.v; paintJudge(); }
+  });
   /** Arts / Sports page switch. */
   function catSeg(cur, id) {
     return '<div class="seg big" id="' + id + '" style="max-width:360px;margin-bottom:14px">' + ['Arts', 'Sports'].map(function (c) {
@@ -521,14 +535,14 @@
       (T.view === 'students'
         ? secSeg(T.gender, 'eSec') + '<div class="bigsearch" style="margin-bottom:12px"><input class="in" data-f="q" type="search" placeholder="Search chest no., name or phone" value="' + esc(T.q) + '" autocomplete="off"></div>' +
           '<div class="row" style="margin:0 0 10px;gap:12px"><p class="count grow" id="tCount" style="margin:0"></p><button class="btn sm gold" data-downloads="1">⬇ Downloads</button></div>' +
-          '<div class="list" id="tList"><div class="loading"><span class="spin dark"></span></div></div>'
+          '<div id="tCi"></div><div class="list" id="tList"><div class="loading"><span class="spin dark"></span></div></div>'
         : T.view === 'programs'
         ? catSeg(T.pcat, 'tCat') + secSeg(T.gender, 'eSec') + '<div class="toolbar t3"><select class="in" data-f="program">' + progOpts(T.program, 'All programs') + '</select><button class="btn gold" data-downloads="1">⬇ Downloads</button></div><div id="tList"></div>'
         : '<div class="notice info" style="margin:0 0 12px">Screening is for Arts items only — sports need no screening.</div>' +
           '<div id="tStats" class="stats"></div>' + entryToolbar(T) +
           '<div class="row" style="margin:0 0 10px;gap:12px"><label class="row small" style="gap:8px;font-weight:600;cursor:pointer"><input type="checkbox" id="tAll" style="width:20px;height:20px;accent-color:var(--green)">Select all shown</label>' +
           '<span class="count grow" id="tCount" style="margin:0"></span><button class="btn sm gold" data-downloads="1">⬇ Downloads</button></div>' +
-          '<div class="list" id="tList"><div class="loading"><span class="spin dark"></span></div></div>' +
+          '<div id="tCi"></div><div class="list" id="tList"><div class="loading"><span class="spin dark"></span></div></div>' +
           '<div class="savebar" id="tBulk" hidden><span class="grow"><b id="tBulkN">0</b> selected</span>' +
           '<select class="in" id="tBulkSt" style="width:auto;min-height:40px;color:var(--ink)">' + opts(AB.SCREENING, '', 'Set status…') + '</select>' +
           '<button class="btn gold" id="tBulkGo">Apply</button><button class="btn ghost" id="tBulkClear" style="color:#fff;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.4)">Clear</button></div>');
@@ -584,12 +598,14 @@
     }).join('');
     $$('#tStats [data-status]').forEach(function (b) { b.onclick = function () { T.status = T.status === b.dataset.status ? '' : b.dataset.status; paintTeacher(); }; });
     var list = filterEntries(T);
+    if ($('#tCi')) $('#tCi').innerHTML = ciBar(list, T.ci, 't');
+    list = list.filter(function (a) { return ciPass(a.chest, T.ci); });
     $('#tCount').textContent = list.length + ' entr' + (list.length === 1 ? 'y' : 'ies') + (T.status ? ' · ' + T.status : '');
     $('#tList').innerHTML = list.length ? list.slice(0, 400).map(function (a) {
       return '<div class="item' + (TSel[a.entry] ? ' picked' : '') + '"><input type="checkbox" data-pick="' + esc(a.entry) + '"' + (TSel[a.entry] ? ' checked' : '') +
         ' aria-label="Select entry ' + esc(a.entry) + '" style="width:22px;height:22px;accent-color:var(--green);flex:none;margin:0">' +
         '<span class="chest">' + esc(a.chest) + '</span><div class="who"><b>' + esc(a.name) + '</b><div class="meta"><span>' + esc(a.cls) + '</span><span>' + esc(shortGroup(a.group)) + '</span><span>' + esc(a.gender) + '</span><span>Entry ' + esc(a.entry) + '</span></div></div>' +
-        '<div class="acts">' + ci(a.chest, a.checkin) + '<span class="pill cat-' + esc(a.category) + '">' + esc(a.program) + '</span>' +
+        '<div class="acts">' + ci(a.chest, a.checkin) + attPill(a) + '<span class="pill cat-' + esc(a.category) + '">' + esc(a.program) + '</span>' +
         '<select class="pill-sel st-' + stIdx(a.screening) + '" data-entry="' + esc(a.entry) + '" aria-label="Screening status for chest ' + esc(a.chest) + '">' + opts(AB.SCREENING, a.screening) + '</select></div></div>';
     }).join('') + (list.length > 400 ? '<div class="empty">Showing first 400 — use the filters to narrow down.</div>' : '') : '<div class="empty">No entries match these filters.</div>';
     paintBulk(list.slice(0, 400));
@@ -626,6 +642,8 @@
       if (!q) return true;
       return String(r.chest).indexOf(q) === 0 || String(r.name).toLowerCase().indexOf(q) >= 0 || (qd.length >= 3 && String(r.phone).indexOf(qd) >= 0);
     }).sort(function (a, b) { return Number(a.chest) - Number(b.chest); });
+    if ($('#tCi')) $('#tCi').innerHTML = ciBar(list, T.ci, 't');
+    list = list.filter(function (r) { return ciPass(r.chest, T.ci); });
     $('#tCount').textContent = list.length + ' student' + (list.length === 1 ? '' : 's') + ' — tap a student to see everything';
     $('#tList').innerHTML = list.length ? list.slice(0, 200).map(function (r) {
       var en = (D.assignments || []).filter(function (a) { return String(a.chest) === String(r.chest); });
@@ -901,6 +919,7 @@
     view.onclick = function (e) {
       var sc = pickSec(e, 'vSec'); if (sc != null) { V.sec = sc; paintVolunteer(); return; }
       var sh = e.target.closest('[data-show]'); if (sh) { V.show = sh.dataset.show; $$('#vShow button').forEach(function (b) { b.classList.toggle('on', b === sh); }); paintVolunteer(); return; }
+      var at = e.target.closest('[data-attend]'); if (at) { openAttending(at.dataset.attend, ATT_AFTER); return; }
       var co = e.target.closest('[data-checkout]'); if (co) { checkOut(co, s); return; }
       var tg = e.target.closest('[data-toggle]'); if (tg) { toggleCheckin(tg, s); return; }
       var an = e.target.closest('[data-addnote]'); if (an) { addNote(an.dataset.addnote, s); return; }
@@ -992,7 +1011,8 @@
       return '<div class="vcard"><span class="chest lg">' + esc(r.chest) + '</span><div><div class="row" style="gap:8px"><b style="font-size:16px">' + esc(r.name) + '</b>' + ci(r.chest, r.checkin) + '</div>' +
         '<div class="meta small muted" style="margin-top:3px">' + esc(r.gender) + ' · ' + esc(r.cls) + ' · ' + esc(shortGroup(r.group)) + ' · ' + esc(r.phone) + '</div>' +
         '<div class="small" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:5px;align-items:center"><b style="margin-right:2px">' + nDone + ' completed · ' + (ens.length - nDone) + ' pending:</b>' +
-          ens.map(function (a) { var d = entryDone(a); return '<span class="pill ' + (d ? 'st-3' : 'st-1') + '" style="font-size:11.5px">' + (d ? '✓ ' : '') + esc(a.program) + (d ? '' : ' · pending') + '</span>'; }).join('') + '</div>' +
+          ens.map(function (a) { var d = entryDone(a), no = a.attending === 'No'; return '<span class="pill ' + (d ? 'st-3' : no ? 'st-0' : 'st-1') + '" style="font-size:11.5px' + (no ? ';text-decoration:line-through' : '') + '">' + (d ? '✓ ' : a.attending === 'Yes' ? '🎯 ' : '') + esc(a.program) + (d ? '' : no ? ' · not attending' : ' · pending') + '</span>'; }).join('') +
+          (on && ens.length ? '<button type="button" class="btn sm ghost" style="padding:2px 10px;min-height:28px" data-attend="' + esc(r.chest) + '">' + (ens.some(function (a) { return a.attending; }) ? '✎ Programs today' : '⚠ Confirm programs') + '</button>' : '') + '</div>' +
         ((on || gone) && r.checkinAt ? '<div class="small muted" style="margin-top:4px">' + (Number(r.guests) ? Number(r.guests) + ' with them · ' : '') + 'Checked in ' + hhmm(r.checkinAt) + ' by ' + esc(r.checkinBy) +
           (gone && r.checkoutAt ? ' · Checked out ' + hhmm(r.checkoutAt) + ' by ' + esc(r.checkoutBy) : '') + '</div>' : '') + '</div>' +
         (gone ? '<div class="tog" style="text-align:center;font-weight:600;color:var(--muted);padding:11px 0">Checked out</div>'
@@ -1011,6 +1031,42 @@
   function lockChest(c) { c = String(c); if (inFlight[c]) return false; inFlight[c] = 1; return true; }
   function unlockChest(c) { delete inFlight[String(c)]; }
   /** "Check-in done" pop-up; closes itself after a few seconds. */
+  function ATT_AFTER() { if (current() === 'volunteer' && $('#vList')) paintVolunteer(); }
+  function attPill(a) {
+    return a.attending === 'Yes' ? '<span class="pill st-3" style="font-size:11.5px">🎯 Attending</span>'
+      : a.attending === 'No' ? '<span class="pill st-0" style="font-size:11.5px;text-decoration:line-through">Not attending</span>' : '';
+  }
+  /** Tick boxes for the child's programs (ticked = attending today). Unset ones start ticked. */
+  function attBoxes(chest) {
+    var ens = (D.assignments || []).filter(function (a) { return String(a.chest) === String(chest); });
+    if (!ens.length) return '<div class="small muted">No programs registered.</div>';
+    return '<div style="text-align:left;margin-top:12px"><b class="small">Programs attending today — untick any they will not do:</b>' + ens.map(function (a) {
+      return '<label class="pick on" style="min-height:40px;padding:8px 10px;font-size:13.5px;margin-top:6px;display:flex;gap:8px;align-items:center"><input type="checkbox" data-attp="' + esc(a.program) + '"' + (a.attending === 'No' ? '' : ' checked') + '>' + esc(a.program) + '</label>';
+    }).join('') + '</div>';
+  }
+  function saveAttending(m, chest, btn, after) {
+    var progs = $$('[data-attp]', m).filter(function (c) { return c.checked; }).map(function (c) { return c.dataset.attp; });
+    busy(btn, true, 'Saving…');
+    api('setAttending', { token: sessFor(current() === 'admin' ? 'admin' : 'volunteer').token, chest: chest, programs: progs }).then(function (res) {
+      busy(btn, false);
+      if (!res.ok) { toast(res.error, true); return; }
+      (D.assignments || []).forEach(function (a) { if (String(a.chest) === String(chest)) a.attending = progs.indexOf(a.program) >= 0 ? 'Yes' : 'No'; });
+      toast('Chest ' + chest + ': ' + res.attending + ' of ' + res.total + ' programs confirmed');
+      if (m.parentNode) m.parentNode.removeChild(m);
+      if (after) after();
+    });
+  }
+  function openAttending(chest, after) {
+    var r = D.registrations.filter(function (x) { return String(x.chest) === String(chest); })[0];
+    var m = document.createElement('div'); m.className = 'modal';
+    m.innerHTML = '<div class="card" style="max-width:420px"><div class="row" style="margin-bottom:6px"><span class="chest">' + esc(chest) + '</span><h3 class="grow">' + esc(r ? r.name : '') + '</h3><button type="button" class="btn sm ghost" data-close="1">Close</button></div>' +
+      attBoxes(chest) + '<button class="btn gold block" style="margin-top:14px" data-attsave="1">Save programs</button></div>';
+    document.body.appendChild(m);
+    m.onclick = function (e) {
+      if (e.target === m || e.target.closest('[data-close]')) { m.parentNode.removeChild(m); return; }
+      var b = e.target.closest('[data-attsave]'); if (b) saveAttending(m, chest, b, after);
+    };
+  }
   function checkinDone(r, guests) {
     var old = $('#ciDone'); if (old) old.remove();
     var m = document.createElement('div'); m.className = 'modal'; m.id = 'ciDone';
@@ -1021,11 +1077,14 @@
       '<div style="font-weight:600">' + esc(r.name) + '</div>' +
       '<div class="small muted" style="margin-top:4px">' + esc(r.gender) + ' · ' + esc(r.cls) + (guests ? ' · ' + guests + ' with them' : '') + ' · ' +
       new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</div>' +
-      '<button class="btn block" style="margin-top:18px" data-close>OK</button></div>';
+      attBoxes(r.chest) +
+      '<div class="row" style="margin-top:16px;gap:8px"><button class="btn ghost grow" data-close>Later</button><button class="btn gold grow" data-attsave="1">Save programs</button></div></div>';
     document.body.appendChild(m);
-    var close = function () { if (m.parentNode) m.remove(); };
-    m.onclick = function (e) { if (e.target === m || e.target.closest('[data-close]')) close(); };
-    setTimeout(close, 4000);
+    var close = function () { if (m.parentNode) m.parentNode.removeChild(m); };
+    m.onclick = function (e) {
+      if (e.target === m || e.target.closest('[data-close]')) { close(); return; }
+      var b = e.target.closest('[data-attsave]'); if (b) saveAttending(m, r.chest, b, ATT_AFTER);
+    };
   }
   function checkOut(btn, s) {
     var chest = btn.dataset.checkout;
@@ -1105,7 +1164,7 @@
         : '<select class="in" id="jGroup">' + opts(AB.GROUPS, J.group, 'All age groups') + '</select>') +
       (cat === 'Sports' ? '<span></span>' : '<label class="pick' + (J.selectedOnly ? ' on' : '') + '" style="min-height:46px"><input type="checkbox" id="jSel"' + (J.selectedOnly ? ' checked' : '') + '>Selected for program only</label>') + '</div>' +
       (AB.TEAM_SPORTS.indexOf(program) >= 0 ? '<div class="notice info" style="margin:0 0 12px">Team sport: put each chest number in a team, type the team\'s score below and press <b>Apply</b> — every member gets the same score. You can still change any single score by hand.</div><div id="jTeams"></div>' : '') +
-      '<div class="list" id="jList"><div class="loading"><span class="spin dark"></span></div></div>' +
+      '<div id="jCi"></div><div class="list" id="jList"><div class="loading"><span class="spin dark"></span></div></div>' +
       '<div class="savebar"><span class="grow" id="jSum"></span><button class="btn gold" id="jSave">Submit scores</button></div>';
     view.onclick = function (e) {
       var g = e.target.closest('[data-g]'); if (g && !g.disabled) { J.gender = g.dataset.g; viewJudge(); return; }
@@ -1152,14 +1211,17 @@
   }
   function paintJudge() {
     if (!D || !$('#jList')) return;
-    var list = judgeEntries(), lastGroup = null, team = AB.TEAM_SPORTS.indexOf(J.program) >= 0;
+    var list = judgeEntries(), lastGroup = null;
+    if ($('#jCi')) $('#jCi').innerHTML = ciBar(list, J.ci, 'j');
+    list = list.filter(function (a) { return ciPass(a.chest, J.ci); });
+    var team = AB.TEAM_SPORTS.indexOf(J.program) >= 0;
     if (team && !J.dirty) list.forEach(function (a) { var m0 = myScore(a.chest); if (m0 && m0.team && J.teams[a.chest] == null) J.teams[a.chest] = m0.team; });
     $('#jList').innerHTML = list.length ? list.map(function (a) {
       var m = myScore(a.chest), sep = '';
       var cg = AB.compGroup(a);
       if (cg !== lastGroup) { lastGroup = cg; sep = groupHead(J.program, J.gender, cg); }
       return sep + '<div class="jrow' + (m ? ' saved' : '') + '"><span class="chest lg">' + esc(a.chest) + '</span>' +
-        '<div><div class="row" style="gap:6px">' + ci(a.chest, a.checkin) +
+        '<div><div class="row" style="gap:6px">' + ci(a.chest, a.checkin) + attPill(a) +
           (team ? '<select class="pill-sel" data-team="' + esc(a.chest) + '" aria-label="Team for chest ' + esc(a.chest) + '" style="background-color:#E3F1FF;color:#1F5FAE">' +
             '<option value="">No team</option>' + TEAM_LETTERS.map(function (t) { return '<option value="' + t + '"' + (J.teams[a.chest] === t ? ' selected' : '') + '>Team ' + t + '</option>'; }).join('') + '</select>' : '') +
           '</div>' + (m ? '<div class="small" style="margin-top:4px;color:var(--ok)">saved ' + esc(m.score) + (m.team ? ' · Team ' + esc(m.team) : '') + '</div>' : '') +
@@ -1308,6 +1370,7 @@
       '<button class="btn gold sm" data-downloads="1">⬇ Downloads</button><button class="btn ghost sm" data-export="1">Export this tab (CSV)</button><button class="btn ghost sm" data-refresh="1">Refresh</button>' +
       '<button class="btn sm ' + (AB.regOpen() ? 'gold' : 'ghost') + '" data-regtoggle="1">' + (AB.regOpen() ? '🔓 Registration OPEN — close it' : '🔒 Registration closed — open it') + '</button>' +
       (AB.regOpen() ? '' : '<a class="btn ghost sm" href="#register">+ Add a student (admin)</a>') +
+      '<button class="btn sm gold" data-ai="1">✨ Ask AI to change things</button>' +
       '<button class="btn sm danger" data-resetevent="1">Reset marks &amp; status for event day</button>' +
       (DEMO ? '<span class="grow"></span><button class="btn sm gold" data-seed="1">Load sample data</button><button class="btn sm danger" data-reset="1">Reset demo</button>' : '');
     $$('#aTabs button').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === A.tab); });
@@ -1445,6 +1508,7 @@
       api('setSetting', { token: s.token, key: 'regOpen', value: open ? 'yes' : 'no' }).then(function (r) { busy(t, false); if (!r.ok) return toast(r.error, true); toast('Registration ' + (open ? 'opened' : 'closed')); loadData(s).then(paintAdmin); });
       return;
     }
+    if (e.target.closest('[data-ai]')) { openAI(s); return; }
     if ((t = e.target.closest('[data-resetevent]'))) {
       var nS = (D.scores || []).length, nP = (D.programStatus || []).length, nD = (D.assignments || []).filter(function (a) { return a.done; }).length;
       if (!confirm('Reset for event day?\n\nThis clears ' + nS + ' marks, ' + nP + ' program statuses and ' + nD + ' per-child "Completed" marks. Every program goes back to "Not started".\nA copy is kept in the Reset_Backup tab of the Google Sheet.')) return;
@@ -1491,6 +1555,55 @@
       if (!confirm('Delete ' + m.judge + '\'s mark (' + m.score + ') for chest ' + m.chest + ' in ' + m.program + '?')) return;
       api('deleteScore', { token: s.token, program: m.program, chest: m.chest, judge: m.judge }).then(function (x) { if (!x.ok) return toast(x.error, true); toast('Mark deleted'); loadData(s).then(paintAdmin); });
     }
+  }
+  /** Admin AI box: type a request → Claude proposes changes → admin ticks and confirms → changes run with the normal rules. */
+  function openAI(s) {
+    var m = document.createElement('div'); m.className = 'modal'; var plan = [];
+    m.innerHTML = '<div class="card" style="max-width:640px"><div class="row" style="margin-bottom:10px"><h3 class="grow">✨ Ask AI</h3><button type="button" class="btn sm ghost" data-close="1">Close</button></div>' +
+      '<p class="hint" style="margin:0 0 10px">Type what you want in plain words (English or Malayalam). Examples: <i>"Mark Girls Quran Recitation Sub Junior as happening"</i>, <i>"Change chest 112 to Class 4"</i>, <i>"Set 5 minutes per child for Speech"</i>, <i>"Who has not checked in from Class 3?"</i>. ' +
+      'Nothing changes until you tick and confirm. It cannot delete students or marks.</p>' +
+      '<textarea class="in" id="aiQ" rows="3" maxlength="2000" placeholder="What should change?" style="width:100%"></textarea>' +
+      '<div class="row" style="margin-top:10px"><span class="grow"></span><button type="button" class="btn gold" id="aiGo">Ask</button></div><div id="aiOut" style="margin-top:12px"></div></div>';
+    document.body.appendChild(m); $('#aiQ', m).focus();
+    var out = $('#aiOut', m);
+    var showPlan = function (r) {
+      plan = r.actions || [];
+      out.innerHTML = (r.reply ? '<div class="notice info" style="margin:0 0 10px;white-space:pre-wrap">' + esc(r.reply) + '</div>' : '') +
+        (plan.length ? '<div class="row" style="margin-bottom:6px"><b class="grow">' + plan.length + ' change' + (plan.length > 1 ? 's' : '') + ' proposed — tick the ones to make</b></div>' +
+          plan.map(function (a, i) {
+            return '<label class="pick on" style="min-height:40px;padding:8px 10px;font-size:13.5px;margin-bottom:6px;display:flex;gap:8px;align-items:flex-start' + (a.bad ? ';opacity:.5' : '') + '"><input type="checkbox" data-aipick="' + i + '"' + (a.bad ? ' disabled' : ' checked') + '>' +
+              '<span><b>' + esc(a.description || a.type) + '</b><br><span class="small muted">' + esc(a.type) + (a.bad ? ' · could not be read, skipped' : '') + '</span></span></label>';
+          }).join('') + '<div class="row" style="margin-top:10px"><span class="grow"></span><button type="button" class="btn gold" id="aiApply">Confirm &amp; apply</button></div>' : '');
+    };
+    var ask = function () {
+      var q = $('#aiQ', m).value.trim(), b = $('#aiGo', m); if (q.length < 3) { toast('Type what you want first.', true); return; }
+      busy(b, true, 'Thinking…'); out.innerHTML = '<div class="small muted">Reading the event data… this can take up to a minute.</div>';
+      api('aiPlan', { token: s.token, prompt: q }).then(function (r) {
+        busy(b, false);
+        if (!r.ok) { out.innerHTML = '<div class="notice" style="margin:0">' + esc(r.error) + '</div>'; if (r.auth) { m.remove(); setSession('admin', null); route(); } return; }
+        showPlan(r);
+      });
+    };
+    var apply = function (b) {
+      var pick = plan.filter(function (a, i) { var c = $('[data-aipick="' + i + '"]', m); return c && c.checked && !a.bad; });
+      if (!pick.length) { toast('Tick at least one change.', true); return; }
+      if (!confirm('Make ' + pick.length + ' change' + (pick.length > 1 ? 's' : '') + ' now?')) return;
+      busy(b, true, 'Applying…');
+      api('aiApply', { token: s.token, actions: pick }).then(function (r) {
+        busy(b, false);
+        if (!r.ok) { toast(r.error, true); return; }
+        out.innerHTML = '<b>' + r.done + ' of ' + r.results.length + ' done</b>' + r.results.map(function (x) {
+          return '<div class="small" style="margin-top:6px;color:' + (x.ok ? 'var(--ok)' : 'var(--danger,#b42318)') + '">' + (x.ok ? '✓ ' : '✗ ') + esc(x.description || x.type) + (x.ok ? '' : ' — ' + esc(x.error)) + '</div>';
+        }).join('');
+        loadData(s).then(function () { if (current() === 'admin') paintAdmin(); });
+      });
+    };
+    m.onclick = function (e) {
+      if (e.target === m || e.target.closest('[data-close]')) { m.remove(); return; }
+      if (e.target.closest('#aiGo')) { ask(); return; }
+      var b = e.target.closest('#aiApply'); if (b) apply(b);
+    };
+    m.onkeydown = function (e) { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && e.target.id === 'aiQ') ask(); };
   }
   function editReg(chest, s) {
     var r = D.registrations.filter(function (x) { return String(x.chest) === String(chest); })[0];
