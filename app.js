@@ -1424,7 +1424,6 @@
       '<button class="btn gold sm" data-downloads="1">⬇ Downloads</button><button class="btn ghost sm" data-export="1">Export this tab (CSV)</button><button class="btn ghost sm" data-refresh="1">Refresh</button>' +
       '<button class="btn sm ' + (AB.regOpen() ? 'gold' : 'ghost') + '" data-regtoggle="1">' + (AB.regOpen() ? '🔓 Registration OPEN — close it' : '🔒 Registration closed — open it') + '</button>' +
       (AB.regOpen() ? '' : '<a class="btn ghost sm" href="#register">+ Add a student (admin)</a>') +
-      '<button class="btn sm gold" data-ai="1">✨ Ask AI to change things</button>' +
       '<button class="btn sm danger" data-resetevent="1">Reset marks &amp; status for event day</button>' +
       (DEMO ? '<span class="grow"></span><button class="btn sm gold" data-seed="1">Load sample data</button><button class="btn sm danger" data-reset="1">Reset demo</button>' : '');
     $$('#aTabs button').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === A.tab); });
