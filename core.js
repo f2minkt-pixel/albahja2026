@@ -55,8 +55,10 @@ var AB = (function () {
   function isSport(program) { return SPORTS.indexOf(program) >= 0 || CUSTOM_SPORTS.indexOf(program) >= 0; }
   // Team sports: the judge puts chest numbers into teams and gives each team one score (every member gets it).
   var TEAM_SPORTS = ['Football', 'VolleyBall', 'Tug of War', 'Kabaddi'];
+  var TEAM_ARTS = ['Drama Skit', 'Group Song', 'Group Song - Arabic', 'Group Song - Malayalam', 'Mime']; // judged as teams too
+  function isTeam(program) { return TEAM_SPORTS.indexOf(program) >= 0 || TEAM_ARTS.indexOf(program) >= 0; }
   // Admin can rename built-in programs (Program_Names tab: original name -> new name), applied on every call.
-  var LISTS = [SPORTS, ARTS_BOYS, ARTS_GIRLS, ARTS_RAWDHA, ARTS_ALL, TEAM_SPORTS];
+  var LISTS = [SPORTS, ARTS_BOYS, ARTS_GIRLS, ARTS_RAWDHA, ARTS_ALL, TEAM_SPORTS, TEAM_ARTS];
   var ORIGINAL = LISTS.map(function (l) { return l.slice(); });
   function setNames(rows) {
     var map = {}; (rows || []).forEach(function (r) { var f = String(r.from || '').trim(), t = String(r.to || '').trim(); if (f && t) map[f] = t; });
@@ -925,7 +927,7 @@ var AB = (function () {
 
   return {
     CLASSES: CLASSES, GROUPS: GROUPS, GENDERS: GENDERS, SPORTS: SPORTS, ARTS_BOYS: ARTS_BOYS, ARTS_GIRLS: ARTS_GIRLS, ARTS_ALL: ARTS_ALL, gendersFor: gendersFor,
-    MAX_PER_CATEGORY: MAX_PER_CATEGORY, TEAM_SPORTS: TEAM_SPORTS, SCREENING: SCREENING, PRESENT: PRESENT, ABSENT: ABSENT, CHECKED_OUT: CHECKED_OUT, POINTS: POINTS,
+    MAX_PER_CATEGORY: MAX_PER_CATEGORY, TEAM_SPORTS: TEAM_SPORTS, TEAM_ARTS: TEAM_ARTS, isTeam: isTeam, SCREENING: SCREENING, PRESENT: PRESENT, ABSENT: ABSENT, CHECKED_OUT: CHECKED_OUT, POINTS: POINTS,
     SCHEMA: SCHEMA, programCode: programCode, categoryOf: categoryOf, allPrograms: allPrograms, splitItems: splitItems,
     computeResults: computeResults, classBoard: classBoard, starBoard: starBoard, handle: handle,
     isFullName: isFullName, isSameChild: isSameChild, RAWDHA_CLASSES: RAWDHA_CLASSES, RAWDHA_GROUP: RAWDHA_GROUP, ALL_GROUPS: ALL_GROUPS,

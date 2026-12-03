@@ -94,6 +94,20 @@
       return '<button type="button" data-cif="' + who + '" data-v="' + esc(o[0]) + '" class="' + ((cur || '') === o[0] ? 'on' : '') + '">' + o[1] + ' <b>' + o[2] + '</b></button>';
     }).join('') + '</div></div>';
   }
+  /** Ready to perform = checked in now AND program confirmed at Check In. Returns '' when ready, else the reason. */
+  function notReady(a) {
+    var st = checkinOf(a.chest);
+    if (st === AB.CHECKED_OUT) return 'Checked out';
+    if (st !== AB.PRESENT) return 'Not checked in';
+    if (a.attending === 'No') return 'Not attending this program';
+    if (a.attending !== 'Yes') return 'Checked in, program not confirmed';
+    return '';
+  }
+  var ORANGE = 'background:#FFF4E5;border-left:5px solid #F08C00';
+  function notReadyHead(n, who) {
+    return '<div style="margin:18px 0 8px;padding:10px 12px;border-radius:10px;' + ORANGE + '"><b style="color:#B35C00">⚠ Not ready — ' + n + '</b>' +
+      '<div class="small" style="color:#8A4B00">Not checked in, checked out, not attending, or program not confirmed at Check In.' + (who === 'j' ? ' Ask Check In to confirm them before they perform.' : '') + '</div></div>';
+  }
   function ciPass(chest, cur) { if (!cur) return true; var st = checkinOf(chest); return cur === AB.ABSENT ? st !== AB.PRESENT && st !== AB.CHECKED_OUT : st === cur; }
   document.addEventListener('click', function (e) {
     var b = e.target.closest('[data-cif]'); if (!b) return;
@@ -528,11 +542,14 @@
     if (!s) return loginCard('teacher', 'Teacher', 'Screen participants for each program. Your login is recorded.',
       fld('Teacher name', 'name', 'autocomplete="name" required') + fld('Phone number', 'phone', 'type="tel" inputmode="tel" required') +
       fld('Special access code', 'code', 'type="password" inputmode="numeric" autocomplete="off" required'), 'Open screening portal');
-    var tabs = '<div class="subtabs" id="tView"><button data-tview="entries" class="' + (T.view === 'entries' ? 'on' : '') + '">Screening</button>' +
+    var tabs = '<div class="subtabs" id="tView"><button data-tview="roll" class="' + (T.view === 'roll' ? 'on' : '') + '">Program</button><button data-tview="entries" class="' + (T.view === 'entries' ? 'on' : '') + '">Screening</button>' +
       '<button data-tview="programs" class="' + (T.view === 'programs' ? 'on' : '') + '">Program status</button>' +
       '<button data-tview="students" class="' + (T.view === 'students' ? 'on' : '') + '">Student status</button></div>';
     view.innerHTML = head('Screening stage', 'Teacher', 'Update each entry\'s status — changes save instantly to the sheet.', s) + tabs +
-      (T.view === 'students'
+      (T.view === 'roll'
+        ? secSeg(T.gender, 'eSec') + '<div class="toolbar t3"><select class="in" data-f="program">' + progOpts(T.program, 'Choose a program') + '</select><select class="in" data-f="group">' + opts(AB.GROUPS, T.group, 'All groups') + '</select><span></span></div>' +
+          '<p class="hint" style="margin:0 0 10px">Green = checked in and confirmed for this program (ready). Orange = not ready yet — follow up so nobody is missed.</p><div id="tList"><div class="loading"><span class="spin dark"></span></div></div>'
+        : T.view === 'students'
         ? secSeg(T.gender, 'eSec') + '<div class="bigsearch" style="margin-bottom:12px"><input class="in" data-f="q" type="search" placeholder="Search chest no., name or phone" value="' + esc(T.q) + '" autocomplete="off"></div>' +
           '<div class="row" style="margin:0 0 10px;gap:12px"><p class="count grow" id="tCount" style="margin:0"></p><button class="btn sm gold" data-downloads="1">⬇ Downloads</button></div>' +
           '<div id="tCi"></div><div class="list" id="tList"><div class="loading"><span class="spin dark"></span></div></div>'
@@ -549,6 +566,7 @@
     view.onclick = function (e) {
       var tv = e.target.closest('[data-tview]'); if (tv) { T.view = tv.dataset.tview; viewTeacher(); return; }
       var so = e.target.closest('[data-student]'); if (so) { openStudent(so.dataset.student, s); return; }
+      var rp = e.target.closest('[data-rollprog]'); if (rp) { T.program = rp.dataset.rollprog; viewTeacher(); return; }
       var tc = pickCat(e, 'tCat'); if (tc) { T.pcat = tc; T.program = ''; viewTeacher(); return; }
       if (e.target.closest('[data-downloads]')) { openDownloads(s.role === 'admin'); return; }
       if (e.target.closest('#tBulkGo')) { bulkScreen(s); return; }
@@ -587,6 +605,7 @@
   function paintTeacher() {
     if (!D || !$('#tList')) return;
     if (T.view === 'students') { paintStudents(); return; }
+    if (T.view === 'roll') { paintRoll(); return; }
     if (T.view === 'programs') {
       $('#tList').innerHTML = programStatusHtml(AB.programList(D.assignments || [], D.scores || null, D.programStatus || []), { gender: T.gender, program: T.program, cat: T.pcat }, true);
       return;
@@ -635,6 +654,33 @@
     });
   }
   /** Student status: one card per student; tap to open everything about them. */
+  /** Teacher › Program: who is ready for each program (green) and who is not (orange). */
+  function paintRoll() {
+    var en = (D.assignments || []).filter(function (a) {
+      return (!T.gender || AB.sectionOf(a) === T.gender) && (!T.group || a.group === T.group);
+    });
+    if (!T.program) {
+      var by = {}; en.forEach(function (a) { var b = by[a.program] = by[a.program] || { r: 0, n: 0 }; if (notReady(a)) b.n++; else b.r++; });
+      var names = AB.allPrograms().filter(function (p) { return by[p]; });
+      $('#tList').innerHTML = names.length ? '<div class="tablewrap"><table><thead><tr><th>Program</th><th class="num">Ready</th><th class="num">Not ready</th><th></th></tr></thead><tbody>' + names.map(function (p) {
+        return '<tr><td><b>' + esc(p) + '</b></td><td class="num" style="color:var(--ok);font-weight:700">' + by[p].r + '</td><td class="num" style="color:#B35C00;font-weight:700">' + by[p].n + '</td>' +
+          '<td><button class="btn sm ghost" data-rollprog="' + esc(p) + '">Open ›</button></td></tr>';
+      }).join('') + '</tbody></table></div>' : '<div class="empty">No entries.</div>';
+      return;
+    }
+    en = en.filter(function (a) { return a.program === T.program; }).sort(function (x, y) {
+      return AB.SECTIONS.indexOf(AB.sectionOf(x)) - AB.SECTIONS.indexOf(AB.sectionOf(y)) || AB.ALL_GROUPS.indexOf(AB.compGroup(x)) - AB.ALL_GROUPS.indexOf(AB.compGroup(y)) || Number(x.chest) - Number(y.chest);
+    });
+    var ready = en.filter(function (a) { return !notReady(a); }), rest = en.filter(function (a) { return notReady(a); });
+    var card = function (a, orange) {
+      return '<button type="button" class="item" data-student="' + esc(a.chest) + '" style="width:100%;text-align:left;cursor:pointer;border:0;' + (orange ? ORANGE : 'border-left:5px solid var(--ok)') + '">' +
+        '<span class="chest">' + esc(a.chest) + '</span><div class="who"><b>' + esc(a.name) + '</b><div class="meta"><span>' + esc(AB.sectionOf(a)) + '</span><span>' + esc(a.cls) + '</span><span>' + esc(shortGroup(AB.compGroup(a))) + '</span></div></div>' +
+        '<div class="acts">' + ci(a.chest, a.checkin) + (orange ? '<span class="pill" style="background:#FFE0B2;color:#8A4B00">' + esc(notReady(a)) + '</span>' : '<span class="pill st-3">🎯 Ready</span>') + (entryDone(a) ? '<span class="pill st-3">✓ Completed</span>' : '') + '</div></button>';
+    };
+    $('#tList').innerHTML = '<h3 style="margin:4px 0 10px">' + esc(T.program) + ' <button class="btn sm ghost" data-rollprog="">← All programs</button></h3>' +
+      '<div style="margin:0 0 8px"><b style="color:var(--ok)">✓ Ready — ' + ready.length + '</b></div><div class="list">' + (ready.length ? ready.map(function (a) { return card(a, false); }).join('') : '<div class="empty">Nobody checked in and confirmed yet.</div>') + '</div>' +
+      (rest.length ? notReadyHead(rest.length, 't') + '<div class="list">' + rest.map(function (a) { return card(a, true); }).join('') + '</div>' : '');
+  }
   function paintStudents() {
     var q = T.q.trim().toLowerCase(), qd = q.replace(/\D/g, '');
     var list = (D.registrations || []).filter(function (r) {
@@ -1163,7 +1209,7 @@
       (J.gender === 'Rawdha' ? '<div class="in" style="display:flex;align-items:center;color:var(--muted)">Rawdha 1 &amp; 2 together</div>'
         : '<select class="in" id="jGroup">' + opts(AB.GROUPS, J.group, 'All age groups') + '</select>') +
       (cat === 'Sports' ? '<span></span>' : '<label class="pick' + (J.selectedOnly ? ' on' : '') + '" style="min-height:46px"><input type="checkbox" id="jSel"' + (J.selectedOnly ? ' checked' : '') + '>Selected for program only</label>') + '</div>' +
-      (AB.TEAM_SPORTS.indexOf(program) >= 0 ? '<div class="notice info" style="margin:0 0 12px">Team sport: put each chest number in a team, type the team\'s score below and press <b>Apply</b> — every member gets the same score. You can still change any single score by hand.</div><div id="jTeams"></div>' : '') +
+      (AB.isTeam(program) ? '<div class="notice info" style="margin:0 0 12px">Team program: put each chest number in a team, type the team\'s score below and press <b>Apply</b> — every member gets the same score. You can still change any single score by hand.</div><div id="jTeams"></div>' : '') +
       '<div id="jCi"></div><div class="list" id="jList"><div class="loading"><span class="spin dark"></span></div></div>' +
       '<div class="savebar"><span class="grow" id="jSum"></span><button class="btn gold" id="jSave">Submit scores</button></div>';
     view.onclick = function (e) {
@@ -1209,12 +1255,20 @@
     var me = sessFor('judge').name;
     return (D.scores || []).filter(function (x) { return x.program === J.program && String(x.chest) === String(chest) && x.judge === me; })[0];
   }
+  function jRest(rest) {
+    if (!rest.length) return '';
+    return notReadyHead(rest.length, 'j') + rest.map(function (a) {
+      return '<div class="jrow" style="' + ORANGE + ';grid-template-columns:auto 1fr"><span class="chest lg">' + esc(a.chest) + '</span><div><div class="row" style="gap:6px">' + ci(a.chest, a.checkin) +
+        '<span class="pill" style="background:#FFE0B2;color:#8A4B00">' + esc(notReady(a)) + '</span></div><div class="small muted" style="margin-top:4px">' + esc(shortGroup(AB.compGroup(a))) + '</div></div></div>';
+    }).join('');
+  }
   function paintJudge() {
     if (!D || !$('#jList')) return;
-    var list = judgeEntries(), lastGroup = null;
-    if ($('#jCi')) $('#jCi').innerHTML = ciBar(list, J.ci, 'j');
-    list = list.filter(function (a) { return ciPass(a.chest, J.ci); });
-    var team = AB.TEAM_SPORTS.indexOf(J.program) >= 0;
+    var all = judgeEntries(), lastGroup = null;
+    var list = all.filter(function (a) { return !notReady(a); }), rest = all.filter(function (a) { return notReady(a); });
+    if ($('#jCi')) $('#jCi').innerHTML = '<div class="row" style="margin:0 0 12px;gap:8px"><span class="pill st-3">✓ Ready (checked in &amp; confirmed): ' + list.length + '</span>' +
+      (rest.length ? '<span class="pill" style="' + ORANGE + ';color:#B35C00">⚠ Not ready: ' + rest.length + ' (listed below)</span>' : '') + '</div>';
+    var team = AB.isTeam(J.program);
     if (team && !J.dirty) list.forEach(function (a) { var m0 = myScore(a.chest); if (m0 && m0.team && J.teams[a.chest] == null) J.teams[a.chest] = m0.team; });
     $('#jList').innerHTML = list.length ? list.map(function (a) {
       var m = myScore(a.chest), sep = '';
@@ -1228,7 +1282,7 @@
           '<div style="margin-top:6px">' + entryDoneBtn(a) + '</div></div>' +
         '<input class="in score" data-score="' + esc(a.chest) + '" type="number" inputmode="decimal" min="0" max="100" step="0.5" placeholder="/100" value="' + (m ? esc(m.score) : '') + '" aria-label="Score for chest ' + esc(a.chest) + '">' +
         '<input class="in rm" data-remarks="' + esc(a.chest) + '" placeholder="Remarks (optional)" value="' + (m ? esc(m.remarks) : '') + '" maxlength="200"></div>';
-    }).join('') : '<div class="empty">No participants for ' + esc(J.program) + ' · ' + esc(J.gender) + (J.group ? ' · ' + esc(J.group) : '') + (J.selectedOnly ? ' (selected only)' : '') + '.</div>';
+    }).join('') + jRest(rest) : rest.length ? '<div class="empty">Nobody is checked in and confirmed for ' + esc(J.program) + ' yet.</div>' + jRest(rest) : '<div class="empty">No participants for ' + esc(J.program) + ' · ' + esc(J.gender) + (J.group ? ' · ' + esc(J.group) : '') + (J.selectedOnly ? ' (selected only)' : '') + '.</div>';
     paintTeamBar();
     paintJudgeSum();
   }
