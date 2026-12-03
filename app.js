@@ -27,7 +27,25 @@
   var sessions = store.get('sessions', {});
   // Programs added with "Other" (cached so judge login lists them straight away; refreshed from the server).
   AB.setCustom(store.get('custom', []));
-  function takeCustom(r) { if (r && r.customPrograms) { AB.setCustom(r.customPrograms); store.set('custom', r.customPrograms); } return r; }
+  function applySettings(st) {
+    if (!st) return;
+    AB.setNames(st.names || []);
+    AB.setSettings(Object.keys(st.minutes || {}).map(function (k) { return { key: k, value: st.minutes[k] }; }));
+  }
+  applySettings(store.get('settings', null));
+  function takeCustom(r) {
+    if (r && r.settings) { applySettings(r.settings); store.set('settings', r.settings); }
+    if (r && r.customPrograms) { AB.setCustom(r.customPrograms); store.set('custom', r.customPrograms); }
+    return r;
+  }
+  /** Minutes as "1 h 25 min" / "18 min". */
+  function fmtMin(m) { m = Math.round(Number(m) || 0); return m >= 60 ? Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '') : m + ' min'; }
+  var STATUS_CLS = { 'Not started': 'st-1', 'Happening': 'st-0', 'Completed': 'st-3' };
+  function statusPill(st, note) {
+    st = AB.normStatus(st);
+    return '<span class="pill ' + STATUS_CLS[st] + '">' + (st === 'Completed' ? '✓ ' : st === 'Happening' ? '● ' : '') + (st === 'Happening' ? 'Happening now' : st) + '</span>' +
+      (note ? '<div class="small" style="margin-top:4px;color:var(--ink)">📝 ' + esc(note) + '</div>' : '');
+  }
   function setSession(role, s) { if (s) sessions[role] = s; else delete sessions[role]; store.set('sessions', sessions); }
   function sessFor(role) { return sessions[role] || sessions.admin || null; }
 
@@ -193,6 +211,13 @@
 
   function viewRegister() {
     if (R.step === 4 && R.receipt) return renderReceipt();
+    if (!AB.regOpen() && !sessions.admin) {
+      view.innerHTML = hero() + '<section class="card" style="max-width:640px;margin:0 auto;text-align:center;padding:32px 24px"><div style="font-size:40px">🔒</div>' +
+        '<h2 style="margin:8px 0">Registration is closed</h2><p class="muted">Thank you! Registration for Al Bahja Madrasa Meet \'26 has closed. For any change, please contact the organisers.</p>' +
+        '<div class="row" style="justify-content:center;gap:10px;margin-top:14px"><a class="btn" href="#scoreboard">Live Scoreboard</a><a class="btn ghost" href="#home">Home</a></div></section>';
+      api('programs').then(function (r) { if (r && r.settings && r.settings.regOpen && current() === 'register') viewRegister(); });
+      return;
+    }
     var steps = [['1', 'Student details'], ['2', 'Choose items'], ['3', 'Review & submit']];
     view.innerHTML = hero() + '<section class="card" id="regCard" style="max-width:860px;margin:0 auto">' +
       '<div class="steps">' + steps.map(function (s, i) {
@@ -295,7 +320,7 @@
   }
   function submitRegistration(btn, confirmDifferent) {
       busy(btn, true, 'Submitting…');
-      api('register', { name: R.name, gender: R.gender, phone: R.phone, cls: R.cls, group: R.group, sports: R.sports, arts: R.arts, confirmDifferent: !!confirmDifferent }).then(function (r) {
+      api('register', { token: !AB.regOpen() && sessions.admin ? sessions.admin.token : '', name: R.name, gender: R.gender, phone: R.phone, cls: R.cls, group: R.group, sports: R.sports, arts: R.arts, confirmDifferent: !!confirmDifferent }).then(function (r) {
         busy(btn, false);
         if (r.needConfirm) { askDifferentChild(r.existing, btn); return; }
         if (!r.ok) { $('#submitErr').innerHTML = '<div class="notice bad">' + esc(r.error) + '</div>'; return; }
@@ -424,19 +449,23 @@
         (!F.group || p.group === F.group || p.section === 'Rawdha') && (!F.program || p.program === F.program);
     });
     if (!rows.length) return '<div class="empty">No programs with registrations for this selection yet.</div>';
-    function col(title, items, done) {
+    function col(st, items) {
+      var title = st === 'Happening' ? '● Happening now' : st === 'Completed' ? '✓ Completed' : 'Not started';
+      var mins = items.reduce(function (n, p) { return n + (p.totalMin || 0); }, 0);
       return '<section class="card" style="padding:16px"><div class="row" style="margin-bottom:10px"><h3 class="grow">' + title + '</h3>' +
-        '<span class="pill ' + (done ? 'st-3' : 'st-1') + '">' + items.length + '</span></div>' +
+        '<span class="pill ' + STATUS_CLS[st] + '">' + items.length + ' · ' + fmtMin(mins) + '</span></div>' +
         (items.length ? items.map(function (p) {
-          return '<div class="place" style="border-top:1px solid var(--line);border-radius:0;padding:10px 4px">' +
-            '<div class="nm"><b>' + esc(p.program) + '</b><span>' + esc(p.section) + (p.section === 'Rawdha' ? '' : ' · ' + esc(shortGroup(p.group))) +
-            ' · ' + p.entries + ' entr' + (p.entries === 1 ? 'y' : 'ies') + (p.scored == null ? '' : ' · ' + p.scored + ' scored') + '</span></div>' +
-            (withButtons ? doneBtn(p.program, p.section, p.group).replace('<span class="pill st-3"', '<span hidden class="pill st-3"')
-              : (done ? '<span class="pill st-3">✓ Completed</span>' : '<span class="pill st-1">Pending</span>')) + '</div>';
-        }).join('') : '<p class="muted small" style="margin:0">' + (done ? 'Nothing completed yet.' : 'All done!') + '</p>') + '</section>';
+          return '<div class="place" style="border-top:1px solid var(--line);border-radius:0;padding:10px 4px;flex-wrap:wrap;gap:8px">' +
+            '<div class="nm grow" style="min-width:170px"><b>' + esc(p.program) + '</b><span>' + esc(p.section) + (p.section === 'Rawdha' ? '' : ' · ' + esc(shortGroup(p.group))) +
+            ' · ' + p.entries + ' entr' + (p.entries === 1 ? 'y' : 'ies') + ' · ~' + fmtMin(p.totalMin) + ' (' + p.minutes + ' min each)' + (p.scored == null ? '' : ' · ' + p.scored + ' scored') + '</span>' +
+            (!withButtons && p.note ? '<span style="color:var(--ink)">📝 ' + esc(p.note) + '</span>' : '') + '</div>' +
+            (withButtons ? doneBtn(p.program, p.section, p.group) : statusPill(p.status, '')) + '</div>';
+        }).join('') : '<p class="muted small" style="margin:0">' + (st === 'Completed' ? 'Nothing completed yet.' : st === 'Happening' ? 'Nothing on stage right now.' : 'All started!') + '</p>') + '</section>';
     }
-    var pending = rows.filter(function (p) { return p.status !== 'Completed'; }), done = rows.filter(function (p) { return p.status === 'Completed'; });
-    return '<div class="grid2" style="align-items:start">' + col('Pending', pending, false) + col('✓ Completed', done, true) + '</div>';
+    var by = function (st) { return rows.filter(function (p) { return p.status === st; }); };
+    var all = rows.reduce(function (n, p) { return n + (p.totalMin || 0); }, 0), left = rows.filter(function (p) { return p.status !== 'Completed'; }).reduce(function (n, p) { return n + (p.totalMin || 0); }, 0);
+    return '<div class="notice info" style="margin:0 0 12px">Total program time: <b>' + fmtMin(all) + '</b> · still to go: <b>' + fmtMin(left) + '</b> <span class="muted">(entries × minutes per child)</span></div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;align-items:start">' + col('Happening', by('Happening')) + col('Not started', by('Not started')) + col('Completed', by('Completed')) + '</div>';
   }
   function fetchScoreboard() {
     return api('scoreboard').then(function (r) {
@@ -458,7 +487,7 @@
     b.innerHTML = '<div class="boards">' + res.map(function (x) {
       return '<article class="board"><div class="bh"><b>' + esc(x.program) + '</b><div class="meta">' + catPill(x.category) + '<span class="pill">' + esc(x.gender) + '</span>' +
         (x.gender === 'Rawdha' ? '' : '<span class="pill">' + esc(x.group) + '</span>') +
-        (x.completed ? '<span class="pill st-3">✓ Completed</span>' : '') + '</div></div>' +
+        (x.status && x.status !== 'Not started' ? statusPill(x.status, '') : '') + '</div>' + (x.note ? '<div class="small" style="margin-top:4px">📝 ' + esc(x.note) + '</div>' : '') + '</div>' +
         '<div class="podium">' + x.entries.map(function (e) {
           return '<div class="place"><span class="medal m' + e.rank + '">' + e.rank + '</span><div class="nm"><b>' + esc(e.name) + '</b><span>Chest ' + esc(e.chest) + ' · ' + esc(e.cls) + ' · ' + esc(shortGroup(e.group)) + '</span></div>' +
             '<div class="sc">' + e.avg + '<small>' + (e.judges > 1 ? 'avg of ' + e.judges + ' · total ' + e.total : 'score') + '</small></div></div>';
@@ -658,7 +687,7 @@
     ['programs', 'Program sheets', 'Every Arts & Sports program, participants by section and age group'],
     ['attendance', 'Attendance', 'Present / not present / checked out, times, people with them, notes'],
     ['classwise', 'Class-wise list', 'Students grouped by Madrasa class'],
-    ['status', 'Program status', 'Pending and completed programs'],
+    ['status', 'Program status & time', 'Not started / happening / completed, notes, and time (entries × minutes)'],
     ['results', 'Results', 'Scores, averages and ranks (Admin only)']
   ];
   function ciTxt(st) { return st === AB.PRESENT ? 'Present' : st === AB.CHECKED_OUT ? 'Checked out' : 'Not present'; }
@@ -705,11 +734,11 @@
         en.sort(function (a, b) { return AB.SECTIONS.indexOf(AB.sectionOf(a)) - AB.SECTIONS.indexOf(AB.sectionOf(b)) || AB.ALL_GROUPS.indexOf(AB.compGroup(a)) - AB.ALL_GROUPS.indexOf(AB.compGroup(b)) || Number(a.chest) - Number(b.chest); });
         var arts = en[0].category === 'Arts';
         var done = en.filter(function (a) { return pst[pn + '|' + AB.sectionOf(a) + '|' + AB.compGroup(a)] === 'Completed'; }).length;
-        out.sections.push({ h: pn + ' · ' + en[0].category + ' (' + en.length + ' registered' + (done ? ', ' + (done === en.length ? 'completed' : done + ' completed') : '') + ')', remarks: true,
+        out.sections.push({ h: pn + ' · ' + en[0].category + ' (' + en.length + ' registered · ~' + fmtMin(en.length * AB.minutesFor(pn)) + (done ? ', ' + (done === en.length ? 'completed' : done + ' completed') : '') + ')', remarks: true,
           cols: ['#', 'Chest', 'Name', 'Section', 'Class', 'Group', 'Check-in'].concat(arts ? ['Screening'] : []).concat(['Program status']),
           rows: en.map(function (a, i) {
             var sc = AB.sectionOf(a);
-            return [i + 1, a.chest, a.name, sc, a.cls, sc === 'Rawdha' ? '' : shortGroup(a.group), ciTxt(a.checkin)].concat(arts ? [a.screening || ''] : []).concat([pst[pn + '|' + sc + '|' + AB.compGroup(a)] || 'Pending']);
+            return [i + 1, a.chest, a.name, sc, a.cls, sc === 'Rawdha' ? '' : shortGroup(a.group), ciTxt(a.checkin)].concat(arts ? [a.screening || ''] : []).concat([pst[pn + '|' + sc + '|' + AB.compGroup(a)] || 'Not started']);
           }) });
       });
     } else if (kind === 'attendance') {
@@ -738,10 +767,14 @@
     } else if (kind === 'status') {
       out.title = 'Program status';
       var pl = AB.programList(D.assignments || [], D.scores || null, D.programStatus || []).filter(function (p) { return !sec || p.section === sec; });
-      ['Pending', 'Completed'].forEach(function (st) {
+      var tot = pl.reduce(function (n, p) { return n + p.totalMin; }, 0), togo = pl.filter(function (p) { return p.status !== 'Completed'; }).reduce(function (n, p) { return n + p.totalMin; }, 0);
+      out.sections.push({ h: 'Summary', cols: ['Programs', 'Not started', 'Happening', 'Completed', 'Total time', 'Still to go'],
+        rows: [[pl.length, pl.filter(function (p) { return p.status === 'Not started'; }).length, pl.filter(function (p) { return p.status === 'Happening'; }).length, pl.filter(function (p) { return p.status === 'Completed'; }).length, fmtMin(tot), fmtMin(togo)]] });
+      ['Happening', 'Not started', 'Completed'].forEach(function (st) {
         var rs = pl.filter(function (p) { return p.status === st; });
-        out.sections.push({ h: st + ' (' + rs.length + ')', cols: ['#', 'Program', 'Category', 'Section', 'Group', 'Entries'].concat(D.scores ? ['Scored'] : []).concat(st === 'Completed' ? ['Marked by', 'Time'] : []),
-          rows: rs.map(function (p, i) { return [i + 1, p.program, p.category, p.section, p.section === 'Rawdha' ? '' : shortGroup(p.group), p.entries].concat(D.scores ? [p.scored] : []).concat(st === 'Completed' ? [p.by || '', hm(p.ts)] : []); }) });
+        out.sections.push({ h: (st === 'Happening' ? 'Happening now' : st) + ' (' + rs.length + ' · ' + fmtMin(rs.reduce(function (n, p) { return n + p.totalMin; }, 0)) + ')',
+          cols: ['#', 'Program', 'Category', 'Section', 'Group', 'Entries', 'Min each', 'Total time'].concat(D.scores ? ['Scored'] : []).concat(['Note', 'Updated by', 'Time']),
+          rows: rs.map(function (p, i) { return [i + 1, p.program, p.category, p.section, p.section === 'Rawdha' ? '' : shortGroup(p.group), p.entries, p.minutes, fmtMin(p.totalMin)].concat(D.scores ? [p.scored] : []).concat([p.note || '', p.by || '', hm(p.ts)]); }) });
       });
     } else if (kind === 'results') {
       out.title = 'Results';
@@ -1181,21 +1214,38 @@
     var k = AB.statusKey(program, section, group);
     return (D && D.programStatus || []).filter(function (r) { return AB.statusKey(r.program, r.section, r.group) === k; })[0];
   }
+  /** Program status control (Not started / Happening / Completed) + note, for one program · section · group. */
   function doneBtn(program, section, group) {
-    var r = statusOf(program, section, group), done = r && r.status === 'Completed';
-    return (done ? '<span class="pill st-3" title="' + esc('by ' + r.by + ' · ' + r.ts) + '">✓ Completed</span>' : '') +
-      '<button type="button" class="btn sm ' + (done ? 'ghost' : 'gold') + '" data-done="' + esc(group) + '" data-prog="' + esc(program) +
-      '" data-section="' + esc(section) + '" data-to="' + (done ? 'Open' : 'Completed') + '">' + (done ? 'Reopen' : 'Mark completed') + '</button>';
+    var r = statusOf(program, section, group), st = AB.normStatus(r && r.status);
+    var d = ' data-prog="' + esc(program) + '" data-section="' + esc(section) + '" data-group="' + esc(group) + '"';
+    return '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px"><div class="row" style="gap:6px;flex-wrap:nowrap">' +
+      '<select class="pill-sel ' + STATUS_CLS[st] + '" data-pstat="1"' + d + ' aria-label="Status of ' + esc(program) + '" title="' + esc(r ? 'by ' + r.by + ' · ' + r.ts : '') + '">' +
+      AB.PROGRAM_STATUS.map(function (x) { return '<option value="' + x + '"' + (x === st ? ' selected' : '') + '>' + (x === 'Happening' ? 'Happening now' : x) + '</option>'; }).join('') + '</select>' +
+      '<button type="button" class="btn sm ghost" data-pnote="1"' + d + ' title="Add or change a note">📝 Note</button></div>' +
+      (r && r.note ? '<div class="small" style="max-width:260px;text-align:right">📝 ' + esc(r.note) + '</div>' : '') + '</div>';
   }
+  document.addEventListener('change', function (e) {
+    var t = e.target; if (!t.dataset || !t.dataset.pstat) return;
+    var s = sessFor(current()); if (!s) return;
+    setProgramStatus(t, s, t.dataset.prog, t.dataset.section, t.dataset.group, t.value, null);
+  });
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest && e.target.closest('[data-pnote]'); if (!t) return;
+    var s = sessFor(current()); if (!s) return;
+    var r = statusOf(t.dataset.prog, t.dataset.section, t.dataset.group);
+    var n = prompt('Note for ' + t.dataset.prog + ' · ' + t.dataset.section + ' · ' + t.dataset.group + '\n(e.g. "On stage 2", "Delayed 10 min", "Waiting for judges"). Leave empty to clear.', r && r.note || '');
+    if (n == null) return;
+    setProgramStatus(t, s, t.dataset.prog, t.dataset.section, t.dataset.group, '', n);
+  });
   function groupHead(program, section, group) {
     return '<div class="row" style="margin:12px 0 0;gap:10px"><h3 class="grow">' + esc(group) + '</h3>' + doneBtn(program, section, group) + '</div>';
   }
-  function setProgramStatus(btn, s, program, section, group, to) {
-    busy(btn, true, '');
-    api('setStatus', { token: s.token, program: program, section: section, group: group, status: to }).then(function (r) {
-      busy(btn, false);
+  function setProgramStatus(btn, s, program, section, group, to, note) {
+    btn.disabled = true;
+    api('setStatus', { token: s.token, program: program, section: section, group: group, status: to, note: note }).then(function (r) {
+      btn.disabled = false;
       if (!r.ok) { toast(r.error, true); if (r.auth) { setSession(s.role, null); route(); } return; }
-      toast(program + ' · ' + section + ' · ' + group + ' — ' + (to === 'Completed' ? 'marked completed' : 'reopened'));
+      toast(program + ' · ' + section + ' · ' + group + ' — ' + (note != null ? 'note saved' : to === 'Happening' ? 'happening now' : to.toLowerCase()));
       loadData(s).then(function () { var c = current(); if (c === 'admin') paintAdminList(); else if (c === 'teacher') paintTeacher(); else paintJudge(); });
     });
   }
@@ -1244,6 +1294,10 @@
       if (t.dataset.aq != null) { A.q = t.value; paintAdminList(); return; }
       if (t.id === 'resProg') { A.resProg = t.value; paintAdminList(); return; }
       if (e.type === 'change' && t.dataset.entry) setScreening(t, s);
+      if (e.type === 'change' && t.dataset.minfor) {
+        t.disabled = true;
+        api('setSetting', { token: s.token, key: 'min:' + t.dataset.minfor, value: t.value }).then(function (r) { t.disabled = false; if (!r.ok) return toast(r.error, true); toast(t.dataset.minfor + ': ' + r.value + ' min per child'); loadData(s).then(paintAdminList); });
+      }
     };
     loadData(s).then(paintAdmin);
     every(function () { loadData(s).then(function () { if (!editingIn($('#aBody'))) paintAdminList(); else updateBadges(); }); });
@@ -1252,6 +1306,9 @@
     if (!D || !$('#aBody')) return;
     $('#aActions').innerHTML = (D.sheetUrl ? '<a class="btn ghost sm" href="' + esc(D.sheetUrl) + '" target="_blank" rel="noopener">Open Google Sheet ↗</a>' : '') +
       '<button class="btn gold sm" data-downloads="1">⬇ Downloads</button><button class="btn ghost sm" data-export="1">Export this tab (CSV)</button><button class="btn ghost sm" data-refresh="1">Refresh</button>' +
+      '<button class="btn sm ' + (AB.regOpen() ? 'gold' : 'ghost') + '" data-regtoggle="1">' + (AB.regOpen() ? '🔓 Registration OPEN — close it' : '🔒 Registration closed — open it') + '</button>' +
+      (AB.regOpen() ? '' : '<a class="btn ghost sm" href="#register">+ Add a student (admin)</a>') +
+      '<button class="btn sm danger" data-resetevent="1">Reset marks &amp; status for event day</button>' +
       (DEMO ? '<span class="grow"></span><button class="btn sm gold" data-seed="1">Load sample data</button><button class="btn sm danger" data-reset="1">Reset demo</button>' : '');
     $$('#aTabs button').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === A.tab); });
     var b = $('#aBody');
@@ -1280,14 +1337,14 @@
           [as.filter(function (a) { return a.screening === 'Selected for Program'; }).length, 'Selected'], [sc.length, 'Marks submitted', 'y'], [res.length, 'Results live']]
           .map(function (x) { return '<div class="stat ' + (x[2] || '') + '"><b>' + x[0] + '</b><span>' + x[1] + '</span></div>'; }).join('') + '</div>' +
         '<h3 style="margin:6px 0 10px">Entries by program</h3>' +
-        table(['Program', 'Category', 'Boys', 'Girls', 'Present', 'Selected', 'Scored', 'Judges'], AB.allPrograms().map(function (p) {
+        table(['Program', 'Category', 'Boys', 'Girls', 'Present', 'Selected', 'Scored', 'Time', 'Judges'], AB.allPrograms().map(function (p) {
           var e = as.filter(function (a) { return a.program === p; }); if (!e.length) return null;
           var ps = sc.filter(function (x) { return x.program === p; });
           var judges = {}; ps.forEach(function (x) { judges[x.judge] = 1; });
           var scored = {}; ps.forEach(function (x) { scored[x.chest] = 1; });
           return '<tr><td><b>' + esc(p) + '</b></td><td>' + catPill(AB.categoryOf(p)) + '</td><td class="num">' + e.filter(function (a) { return a.gender === 'Boys'; }).length + '</td><td class="num">' + e.filter(function (a) { return a.gender === 'Girls'; }).length +
             '</td><td class="num">' + e.filter(function (a) { return a.checkin === AB.PRESENT; }).length + '</td><td class="num">' + e.filter(function (a) { return a.screening === 'Selected for Program'; }).length +
-            '</td><td class="num">' + Object.keys(scored).length + ' / ' + e.length + '</td><td>' + esc(Object.keys(judges).join(', ')) + '</td></tr>';
+            '</td><td class="num">' + Object.keys(scored).length + ' / ' + e.length + '</td><td class="num">' + fmtMin(e.length * AB.minutesFor(p)) + '</td><td>' + esc(Object.keys(judges).join(', ')) + '</td></tr>';
         }).filter(Boolean));
     } else if (A.tab === 'regs') {
       var list = regs.filter(function (r) { return match(r, A.q) && (!A.F.gender || AB.sectionOf(r) === A.F.gender); }).sort(function (a, b) { return Number(a.chest) - Number(b.chest); });
@@ -1330,7 +1387,15 @@
             '<td><button class="btn sm ghost" data-newcode="' + esc(p) + '">New code</button></td></tr>';
         }));
     } else if (A.tab === 'programs') {
-      el.innerHTML = programStatusHtml(AB.programList(as, sc, D.programStatus || []), { gender: A.F.gender, program: A.resProg, cat: A.F.cat }, true);
+      var progRows = AB.allPrograms().filter(function (p) { return AB.categoryOf(p) === A.F.cat && (!A.resProg || p === A.resProg); }).map(function (p) {
+        var n = as.filter(function (a) { return a.program === p && (!A.F.gender || AB.sectionOf(a) === A.F.gender); }).length, mn = AB.minutesFor(p);
+        return '<tr><td><b>' + esc(p) + '</b></td><td class="num">' + n + '</td>' +
+          '<td><input class="in" type="number" min="0.5" max="120" step="0.5" value="' + esc(mn) + '" data-minfor="' + esc(p) + '" style="width:80px;min-height:36px;padding:4px 8px"></td>' +
+          '<td class="num"><b>' + fmtMin(n * mn) + '</b></td><td><button class="btn sm ghost" data-rename="' + esc(p) + '">Rename</button></td></tr>';
+      });
+      el.innerHTML = programStatusHtml(AB.programList(as, sc, D.programStatus || []), { gender: A.F.gender, program: A.resProg, cat: A.F.cat }, true) +
+        '<h3 style="margin:22px 0 4px">Program names &amp; time</h3><p class="muted small" style="margin:0 0 10px">Minutes per child (default ' + AB.DEFAULT_MINUTES + ') × entries = total time. Rename changes the name everywhere (entries, marks, judge codes, downloads).</p>' +
+        table(['Program', 'Entries', 'Min per child', 'Total time', ''], progRows);
     } else if (A.tab === 'results') {
       var rs = AB.computeResults(as, sc).filter(function (b) { return b.category === A.F.cat && (!A.resProg || b.program === A.resProg) && (!A.F.gender || b.gender === A.F.gender); });
       A._results = rs;
@@ -1373,7 +1438,32 @@
       });
       return;
     }
-    if ((t = e.target.closest('[data-done]'))) { setProgramStatus(t, s, t.dataset.prog, t.dataset.section, t.dataset.done, t.dataset.to); return; }
+    if ((t = e.target.closest('[data-regtoggle]'))) {
+      var open = !AB.regOpen();
+      if (!confirm((open ? 'OPEN' : 'CLOSE') + ' public registration?')) return;
+      busy(t, true, '');
+      api('setSetting', { token: s.token, key: 'regOpen', value: open ? 'yes' : 'no' }).then(function (r) { busy(t, false); if (!r.ok) return toast(r.error, true); toast('Registration ' + (open ? 'opened' : 'closed')); loadData(s).then(paintAdmin); });
+      return;
+    }
+    if ((t = e.target.closest('[data-resetevent]'))) {
+      var nS = (D.scores || []).length, nP = (D.programStatus || []).length, nD = (D.assignments || []).filter(function (a) { return a.done; }).length;
+      if (!confirm('Reset for event day?\n\nThis clears ' + nS + ' marks, ' + nP + ' program statuses and ' + nD + ' per-child "Completed" marks. Every program goes back to "Not started".\nA copy is kept in the Reset_Backup tab of the Google Sheet.')) return;
+      var withCi = confirm('Also set every student back to "Not Present" (clear check-ins)?\nOK = yes, clear check-ins too · Cancel = keep check-ins');
+      busy(t, true, '');
+      api('resetEvent', { token: s.token, checkins: withCi }).then(function (r) {
+        busy(t, false); if (!r.ok) return toast(r.error, true);
+        toast('Reset done: ' + r.scores + ' marks, ' + r.statuses + ' statuses, ' + r.done + ' completed marks' + (withCi ? ', ' + r.checkins + ' check-ins' : '') + ' cleared');
+        loadData(s).then(paintAdmin);
+      });
+      return;
+    }
+    if ((t = e.target.closest('[data-rename]'))) {
+      var from = t.dataset.rename, to = prompt('New name for "' + from + '":', from);
+      if (to == null || !to.trim() || to.trim() === from) return;
+      busy(t, true, '');
+      api('renameProgram', { token: s.token, from: from, to: to.trim() }).then(function (r) { busy(t, false); if (!r.ok) return toast(r.error, true); toast('Renamed to ' + r.to); if (A.resProg === from) A.resProg = r.to; loadData(s).then(paintAdmin); });
+      return;
+    }
     if ((t = e.target.closest('[data-toggle]'))) { toggleCheckin(t, s); return; }
     if ((t = e.target.closest('[data-edit]'))) { editReg(t.dataset.edit, s); return; }
     if ((t = e.target.closest('[data-del]'))) {

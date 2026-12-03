@@ -21,7 +21,10 @@ var AB = (function () {
   var RAWDHA_GROUP = 'Rawdha (Rawdha 1 & 2)';
   var ALL_GROUPS = GROUPS.concat([RAWDHA_GROUP]);
   var SECTIONS = ['Boys', 'Girls', 'Rawdha'];
-  var PROGRAM_STATUS = ['Open', 'Completed'];
+  var PROGRAM_STATUS = ['Not started', 'Happening', 'Completed'];
+  /** Old rows said "Open": that now means Not started. */
+  function normStatus(v) { return v === 'Completed' ? 'Completed' : v === 'Happening' ? 'Happening' : 'Not started'; }
+  var DEFAULT_MINUTES = 3; // average time per child on stage; admin can change it per program
   function isRawdha(cls) { return RAWDHA_CLASSES.indexOf(cls) >= 0; }
   /** Viewing/competition section of a registration or entry: Boys, Girls, or Rawdha (mixed). */
   function sectionOf(x) { return isRawdha(x.cls) ? 'Rawdha' : x.gender; }
@@ -52,6 +55,18 @@ var AB = (function () {
   function isSport(program) { return SPORTS.indexOf(program) >= 0 || CUSTOM_SPORTS.indexOf(program) >= 0; }
   // Team sports: the judge puts chest numbers into teams and gives each team one score (every member gets it).
   var TEAM_SPORTS = ['Football', 'VolleyBall', 'Tug of War', 'Kabaddi'];
+  // Admin can rename built-in programs (Program_Names tab: original name -> new name), applied on every call.
+  var LISTS = [SPORTS, ARTS_BOYS, ARTS_GIRLS, ARTS_RAWDHA, ARTS_ALL, TEAM_SPORTS];
+  var ORIGINAL = LISTS.map(function (l) { return l.slice(); });
+  function setNames(rows) {
+    var map = {}; (rows || []).forEach(function (r) { var f = String(r.from || '').trim(), t = String(r.to || '').trim(); if (f && t) map[f] = t; });
+    LISTS.forEach(function (l, i) { l.length = 0; ORIGINAL[i].forEach(function (n) { l.push(map[n] || n); }); });
+  }
+  // Settings tab (key / value): regOpen = yes|no, min:<program> = minutes per child.
+  var SETTINGS = {};
+  function setSettings(rows) { SETTINGS = {}; (rows || []).forEach(function (r) { if (r.key) SETTINGS[String(r.key)] = String(r.value == null ? '' : r.value); }); }
+  function regOpen() { return SETTINGS.regOpen === 'yes'; }
+  function minutesFor(program) { var v = Number(SETTINGS['min:' + program]); return v > 0 ? v : DEFAULT_MINUTES; }
   var SCREENING = ['Confirmed Reg', 'Screening Pending', 'Need Practice', 'Selected for Program'];
   var PRESENT = 'Present', ABSENT = 'Not Present', CHECKED_OUT = 'Checked Out';
   var POINTS = { 1: 5, 2: 3, 3: 1 };
@@ -98,7 +113,10 @@ var AB = (function () {
       ['avg', 'Average Score'], ['total', 'Total Score'], ['judges', 'Judges'], ['updated', 'Updated']],
     Staff_Logs: [['role', 'Role'], ['name', 'Name'], ['phone', 'Phone'], ['ts', 'Login Time'], ['detail', 'Detail']],
     Program_Status: [['program', 'Program Name'], ['section', 'Section'], ['group', 'Group'], ['status', 'Status'],
-      ['by', 'Marked By'], ['ts', 'Time']],
+      ['by', 'Marked By'], ['ts', 'Time'], ['note', 'Note']],
+    Settings: [['key', 'Setting'], ['value', 'Value'], ['by', 'Changed By'], ['ts', 'Time']],
+    Program_Names: [['from', 'Original Name'], ['to', 'New Name'], ['by', 'Changed By'], ['ts', 'Time']],
+    Reset_Backup: [['ts', 'Reset Time'], ['by', 'Reset By'], ['tab', 'Tab'], ['row', 'Row (JSON)']],
     Judge_Codes: [['program', 'Program Name'], ['code', 'Judge Code'], ['updated', 'Updated']],
     Custom_Programs: [['program', 'Program Name'], ['category', 'Category'], ['by', 'Added By'], ['ts', 'Added']],
     Walk_Ins: [['id', 'Entry ID'], ['count', 'People'], ['note', 'Note'], ['inAt', 'Arrived'], ['inBy', 'Added By'],
@@ -263,6 +281,8 @@ var AB = (function () {
 
   // ---------- actions ----------
   function register(db, env, p) {
+    var adm = p.token && env.session.get(p.token);
+    if (!regOpen() && !(adm && adm.role === 'admin')) fail('Registration is closed. Please contact the organisers.');
     var name = clean(p.name, 80), gender = p.gender, cls = p.cls, group = p.group, phone = normPhone(p.phone);
     if (!isFullName(name)) fail('Please enter the student\'s full name (first name and family name).');
     if (GENDERS.indexOf(gender) < 0) fail('Please choose Boys or Girls.');
@@ -352,7 +372,7 @@ var AB = (function () {
 
   function data(db, env, s) {
     var assigns = db.load('Program_Assignments');
-    var out = { ok: true, role: s.role, name: s.name, program: s.program || '', customPrograms: customList() };
+    var out = { ok: true, role: s.role, name: s.name, program: s.program || '', customPrograms: customList(), settings: publicSettings() };
     if (s.role === 'judge') {
       // Judges see chest numbers only (blind judging), and only their own marks.
       var mine = judgePrograms(s);
@@ -639,11 +659,13 @@ var AB = (function () {
     if (allPrograms().indexOf(program) < 0) fail('Unknown program.');
     if (SECTIONS.indexOf(p.section) < 0) fail('Choose Boys, Girls or Rawdha first.');
     if (ALL_GROUPS.indexOf(p.group) < 0) fail('Choose one age group first.');
-    if (PROGRAM_STATUS.indexOf(p.status) < 0) fail('Unknown status.');
-    var rows = db.load('Program_Status'), k = statusKey(program, p.section, p.group), hit = false;
-    var row = { program: program, section: p.section, group: p.group, status: p.status, by: s.name, ts: env.now() };
-    rows.forEach(function (r, i) { if (statusKey(r.program, r.section, r.group) === k) { rows[i] = row; hit = true; } });
-    if (!hit) rows.push(row);
+    var rows = db.load('Program_Status'), k = statusKey(program, p.section, p.group), old = null;
+    rows.forEach(function (r) { if (statusKey(r.program, r.section, r.group) === k) old = r; });
+    var status = p.status == null || p.status === '' ? normStatus(old && old.status) : p.status === 'Open' ? 'Not started' : p.status;
+    if (PROGRAM_STATUS.indexOf(status) < 0) fail('Unknown status.');
+    var note = p.note == null ? (old && old.note) || '' : clean(p.note, 300);
+    var row = { program: program, section: p.section, group: p.group, status: status, by: s.name, ts: env.now(), note: note };
+    if (old) rows[rows.indexOf(old)] = row; else rows.push(row);
     db.save('Program_Status', rows);
     return { ok: true, status: row };
   }
@@ -660,9 +682,9 @@ var AB = (function () {
     });
     return Object.keys(t).map(function (k) {
       var r = t[k], s = st[k];
-      r.status = s && s.status === 'Completed' ? 'Completed' : 'Pending';
-      r.by = s && s.status === 'Completed' ? s.by : '';
-      r.ts = s && s.status === 'Completed' ? s.ts : '';
+      r.status = normStatus(s && s.status);
+      r.by = s ? s.by : ''; r.ts = s ? s.ts : ''; r.note = s ? s.note || '' : '';
+      r.minutes = minutesFor(r.program); r.totalMin = r.entries * r.minutes;
       return r;
     }).sort(function (x, y) {
       return x.category.localeCompare(y.category) || allPrograms().indexOf(x.program) - allPrograms().indexOf(y.program) ||
@@ -678,17 +700,88 @@ var AB = (function () {
     res.forEach(function (b) {
       b.entries = b.entries.filter(function (e) { return e.rank <= 3; });
       var r = st[statusKey(b.program, b.gender, b.group)];
-      b.completed = !!(r && r.status === 'Completed');
+      b.completed = !!(r && r.status === 'Completed'); b.status = normStatus(r && r.status); b.note = r ? r.note || '' : '';
     });
     var programs = programList(assigns, scores, statusRows).map(function (p) { delete p.by; return p; });
-    return { ok: true, results: res, programs: programs, customPrograms: customList() };
+    return { ok: true, results: res, programs: programs, customPrograms: customList(), settings: publicSettings() };
   }
+  function publicSettings() { return { regOpen: regOpen(), names: NAMES_ROWS, minutes: SETTINGS }; }
+  var NAMES_ROWS = [];
+
+  /** Admin: change a setting (registration open/closed, minutes per child for a program). */
+  function setSetting(db, env, s, p) {
+    var key = String(p.key || ''), val = String(p.value == null ? '' : p.value);
+    if (key === 'regOpen') val = val === 'yes' ? 'yes' : 'no';
+    else if (key.indexOf('min:') === 0) {
+      if (allPrograms().indexOf(key.slice(4)) < 0) fail('Unknown program.');
+      var n = Number(val); if (!(n > 0 && n <= 120)) fail('Minutes must be from 0.5 to 120.'); val = String(n);
+    } else fail('Unknown setting.');
+    var rows = db.load('Settings'), hit = false;
+    rows.forEach(function (r) { if (r.key === key) { r.value = val; r.by = s.name; r.ts = env.now(); hit = true; } });
+    if (!hit) rows.push({ key: key, value: val, by: s.name, ts: env.now() });
+    db.save('Settings', rows); setSettings(rows);
+    return { ok: true, key: key, value: val };
+  }
+
+  /** Admin: rename a program everywhere (entries, marks, status, judge codes, registrations). */
+  function renameProgram(db, env, s, p) {
+    var from = String(p.from || ''), to = clean(String(p.to || '').replace(/[,|]/g, ' '), 60);
+    if (allPrograms().indexOf(from) < 0) fail('Unknown program.');
+    if (to.length < 2) fail('Please type the new name.');
+    if (to === from) return { ok: true };
+    if (to === ALL_SPORTS || allPrograms().some(function (x) { return x.toLowerCase() === to.toLowerCase() && x !== from; })) fail('"' + to + '" is already a program.');
+    var custom = db.load('Custom_Programs'), isCustom = false;
+    custom.forEach(function (r) { if (r.program === from) { r.program = to; isCustom = true; } });
+    if (isCustom) db.save('Custom_Programs', custom);
+    else {
+      var names = db.load('Program_Names'), orig = from;
+      names.forEach(function (r) { if (r.to === from) orig = r.from; });
+      names = names.filter(function (r) { return r.from !== orig; });
+      names.push({ from: orig, to: to, by: s.name, ts: env.now() });
+      db.save('Program_Names', names);
+    }
+    var swap = function (tab, field) { var rows = db.load(tab), n = 0; rows.forEach(function (r) { if (r[field] === from) { r[field] = to; n++; } }); if (n) db.save(tab, rows); };
+    swap('Program_Assignments', 'program'); swap('Scores', 'program'); swap('Program_Status', 'program'); swap('Judge_Codes', 'program');
+    var regs = db.load('Registrations'), rc = 0;
+    regs.forEach(function (r) {
+      ['sports', 'arts'].forEach(function (f) {
+        var items = splitItems(r[f]); if (items.indexOf(from) < 0) return;
+        r[f] = items.map(function (x) { return x === from ? to : x; }).join(', '); rc++;
+      });
+    });
+    if (rc) db.save('Registrations', regs);
+    var st = db.load('Settings'), sc = 0; st.forEach(function (r) { if (r.key === 'min:' + from) { r.key = 'min:' + to; sc++; } }); if (sc) db.save('Settings', st);
+    loadNames(db);
+    rebuildLeaderboard(db, env);
+    return { ok: true, from: from, to: to };
+  }
+
+  /** Admin: start the event fresh. Backs up marks and statuses to Reset_Backup, then clears marks, program status and per-child Completed marks. */
+  function resetEvent(db, env, s, p) {
+    var now = env.now(), backup = [], scores = db.load('Scores'), status = db.load('Program_Status'), pa = db.load('Program_Assignments');
+    scores.forEach(function (r) { backup.push({ ts: now, by: s.name, tab: 'Scores', row: JSON.stringify(r) }); });
+    status.forEach(function (r) { backup.push({ ts: now, by: s.name, tab: 'Program_Status', row: JSON.stringify(r) }); });
+    var done = 0;
+    pa.forEach(function (a) { if (a.done) { backup.push({ ts: now, by: s.name, tab: 'Program_Assignments.done', row: JSON.stringify({ entry: a.entry, done: a.done, doneBy: a.doneBy, doneAt: a.doneAt }) }); a.done = ''; a.doneBy = ''; a.doneAt = ''; done++; } });
+    var regs = null, ci = 0;
+    if (p.checkins) {
+      regs = db.load('Registrations');
+      regs.forEach(function (r) { if (r.checkin && r.checkin !== ABSENT) { backup.push({ ts: now, by: s.name, tab: 'Registrations.checkin', row: JSON.stringify({ chest: r.chest, checkin: r.checkin, checkinAt: r.checkinAt, checkoutAt: r.checkoutAt, guests: r.guests }) }); r.checkin = ABSENT; r.checkinBy = ''; r.checkinAt = ''; r.checkoutBy = ''; r.checkoutAt = ''; r.guests = ''; ci++; } });
+      pa.forEach(function (a) { a.checkin = ABSENT; });
+    }
+    if (backup.length) db.append('Reset_Backup', backup);
+    db.save('Scores', []); db.save('Program_Status', []); db.save('Program_Assignments', pa);
+    if (regs) db.save('Registrations', regs);
+    rebuildLeaderboard(db, env);
+    return { ok: true, scores: scores.length, statuses: status.length, done: done, checkins: ci };
+  }
+  function loadNames(db) { NAMES_ROWS = db.load('Program_Names'); setNames(NAMES_ROWS); }
   function customList() {
     return CUSTOM_SPORTS.map(function (n) { return { program: n, category: 'Sports' }; })
       .concat(CUSTOM_ARTS.map(function (n) { return { program: n, category: 'Arts' }; }));
   }
 
-  var WRITES = { register: 1, login: 1, screen: 1, checkin: 1, note: 1, score: 1, updateReg: 1, deleteReg: 1, deleteScore: 1, setStatus: 1, cleanupRawdha: 1, setGuests: 1, screenMany: 1, setJudgeCode: 1, walkIn: 1, walkOut: 1, walkDelete: 1, markDone: 1 };
+  var WRITES = { register: 1, login: 1, screen: 1, checkin: 1, note: 1, score: 1, updateReg: 1, deleteReg: 1, deleteScore: 1, setStatus: 1, cleanupRawdha: 1, setGuests: 1, screenMany: 1, setJudgeCode: 1, walkIn: 1, walkOut: 1, walkDelete: 1, markDone: 1, setSetting: 1, renameProgram: 1, resetEvent: 1 };
   var ROLES = {
     data: ['admin', 'teacher', 'volunteer', 'judge'],
     screen: ['admin', 'teacher'], screenMany: ['admin', 'teacher'],
@@ -697,20 +790,22 @@ var AB = (function () {
     score: ['admin', 'judge'],
     updateReg: ['admin', 'teacher'], deleteReg: ['admin'], deleteScore: ['admin'],
     setStatus: ['admin', 'judge', 'teacher'], cleanupRawdha: ['admin'], setGuests: ['admin', 'volunteer'], setJudgeCode: ['admin'],
-    markDone: ['admin', 'teacher', 'judge'],
+    markDone: ['admin', 'teacher', 'judge'], setSetting: ['admin'], renameProgram: ['admin'], resetEvent: ['admin'],
     walkIn: ['admin', 'volunteer'], walkOut: ['admin', 'volunteer'], walkDelete: ['admin', 'volunteer']
   };
-  var FNS = { data: data, screen: screen, screenMany: screenMany, setJudgeCode: setJudgeCode, checkin: checkin, note: note, score: score, updateReg: updateReg, deleteReg: deleteReg, deleteScore: deleteScore, setStatus: setStatus, cleanupRawdha: cleanupRawdha, setGuests: setGuests, walkIn: walkIn, walkOut: walkOut, walkDelete: walkDelete, markDone: markDone };
+  var FNS = { data: data, screen: screen, screenMany: screenMany, setJudgeCode: setJudgeCode, checkin: checkin, note: note, score: score, updateReg: updateReg, deleteReg: deleteReg, deleteScore: deleteScore, setStatus: setStatus, cleanupRawdha: cleanupRawdha, setGuests: setGuests, walkIn: walkIn, walkOut: walkOut, walkDelete: walkDelete, markDone: markDone, setSetting: setSetting, renameProgram: renameProgram, resetEvent: resetEvent };
 
   function handle(db, env, action, p) {
     p = p || {};
     try {
       var run = function () {
+        loadNames(db);
         setCustom(db.load('Custom_Programs'));
+        setSettings(db.load('Settings'));
         if (action === 'register') return register(db, env, p);
         if (action === 'login') return login(db, env, p);
         if (action === 'scoreboard') return scoreboard(db);
-        if (action === 'programs') return { ok: true, customPrograms: customList() };
+        if (action === 'programs') return { ok: true, customPrograms: customList(), settings: publicSettings() };
         if (!FNS[action]) fail('Unknown action.');
         var s = p.token ? env.session.get(p.token) : null;
         if (!s) return { ok: false, auth: true, error: 'Your session has expired. Please log in again.' };
@@ -730,7 +825,7 @@ var AB = (function () {
     computeResults: computeResults, classBoard: classBoard, starBoard: starBoard, handle: handle,
     isFullName: isFullName, isSameChild: isSameChild, RAWDHA_CLASSES: RAWDHA_CLASSES, RAWDHA_GROUP: RAWDHA_GROUP, ALL_GROUPS: ALL_GROUPS,
     SECTIONS: SECTIONS, ARTS_RAWDHA: ARTS_RAWDHA, isRawdha: isRawdha, sectionOf: sectionOf, artsFor: artsFor,
-    setCustom: setCustom, isSport: isSport, CUSTOM_SPORTS: CUSTOM_SPORTS, CUSTOM_ARTS: CUSTOM_ARTS, STAFF_MAX: STAFF_MAX,
+    setCustom: setCustom, setNames: setNames, setSettings: setSettings, regOpen: regOpen, minutesFor: minutesFor, PROGRAM_STATUS: PROGRAM_STATUS, normStatus: normStatus, DEFAULT_MINUTES: DEFAULT_MINUTES, isSport: isSport, CUSTOM_SPORTS: CUSTOM_SPORTS, CUSTOM_ARTS: CUSTOM_ARTS, STAFF_MAX: STAFF_MAX,
     ALL_SPORTS: ALL_SPORTS, codeKey: codeKey, codeKeys: codeKeys, statusKey: statusKey, statusMap: statusMap, compGroup: compGroup, programList: programList
   };
 })();
