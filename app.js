@@ -697,7 +697,9 @@
       (T.view === 'pending'
         ? '<div class="row" style="gap:8px;margin-bottom:10px;flex-wrap:wrap"><div class="seg">' + [['Arts', '🎨 Arts'], ['Sports', '⚽ Sports'], ['', 'Both']].map(function (x) { return '<button type="button" data-pf="cat" data-v="' + x[0] + '" class="' + ((T.pc == null ? 'Arts' : T.pc) === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>' +
           '<div class="seg">' + [['', 'All'], ['Boys', '👦 Boys session'], ['Girls', '👧 Girls session']].map(function (x) { return '<button type="button" data-pf="sess" data-v="' + x[0] + '" class="' + ((T.ps || '') === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>' +
+          '<div class="seg">' + [['', 'All'], ['in', '✓ Present (checked in)'], ['out', 'Not present']].map(function (x) { return '<button type="button" data-pf="att" data-v="' + x[0] + '" class="' + ((T.pa || '') === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>' +
           '<button type="button" class="btn sm ghost" onclick="window.print()">🖨 Print</button></div>' +
+          '<div class="toolbar" style="grid-template-columns:1fr;margin-bottom:10px"><select class="in" data-f="pp">' + progOpts(T.pp || '', 'All programs') + '</select></div>' +
           '<div class="bigsearch" style="margin-bottom:10px"><input class="in" id="pq" data-f="pq" type="search" placeholder="Search name, chest no. or program" value="' + esc(T.pq || '') + '" autocomplete="off"></div>' +
           '<p class="hint" style="margin:0 0 10px">Every program with children still to perform. Girls session = girls, Class 1 boys and Rawdha 1 &amp; 2. Green 🎯 = checked in and ready · orange = not ready yet. Tap a name to open the student.</p><div id="tList"><div class="loading"><span class="spin dark"></span></div></div>'
         : T.view === 'roll'
@@ -720,7 +722,7 @@
     view.onclick = function (e) {
       var tv = e.target.closest('[data-tview]'); if (tv) { if (tv.dataset.tview === 'judge') { location.hash = '#judge'; return; } T.view = tv.dataset.tview; viewTeacher(); return; }
       var so = e.target.closest('[data-student]'); if (so) { openStudent(so.dataset.student, s); return; }
-      var pf = e.target.closest('[data-pf]'); if (pf) { if (pf.dataset.pf === 'cat') T.pc = pf.dataset.v; else T.ps = pf.dataset.v; $$('[data-pf="' + pf.dataset.pf + '"]').forEach(function (b) { b.classList.toggle('on', b === pf); }); paintPending(); return; }
+      var pf = e.target.closest('[data-pf]'); if (pf) { if (pf.dataset.pf === 'cat') T.pc = pf.dataset.v; else if (pf.dataset.pf === 'att') T.pa = pf.dataset.v; else T.ps = pf.dataset.v; $$('[data-pf="' + pf.dataset.pf + '"]').forEach(function (b) { b.classList.toggle('on', b === pf); }); paintPending(); return; }
       var rp = e.target.closest('[data-rollprog]'); if (rp) { if (rp.dataset.goroll) T.view = 'roll'; T.program = rp.dataset.rollprog; viewTeacher(); return; }
       var tc = pickCat(e, 'tCat'); if (tc) { T.pcat = tc; T.program = ''; viewTeacher(); return; }
       if (e.target.closest('[data-downloads]')) { openDownloads(s.role === 'admin'); return; }
@@ -814,13 +816,16 @@
   /** Teacher › Pending: every program with children still to perform, program-wise, with chest numbers and names. */
   function paintPending() {
     var box = $('#tList'); if (!box) return;
-    var q = (T.pq || '').toLowerCase().trim(), cat = T.pc == null ? 'Arts' : T.pc, ps = T.ps || '';
+    var q = (T.pq || '').toLowerCase().trim(), cat = T.pp ? '' : (T.pc == null ? 'Arts' : T.pc), ps = T.ps || '';
     var sessOf = function (a) { return AB.sectionOf(a) === 'Boys' ? 'Boys' : 'Girls'; };
     var pend = (D.assignments || []).filter(function (a) {
       if (entryDone(a)) return false;
       var c = AB.categoryOf(a.program) === 'Sports' ? 'Sports' : 'Arts';
       if (cat && c !== cat) return false;
       if (ps && sessOf(a) !== ps) return false;
+      if (T.pp && a.program !== T.pp) return false;
+      if (T.pa === 'in' && checkinOf(a.chest) !== AB.PRESENT) return false;
+      if (T.pa === 'out' && checkinOf(a.chest) === AB.PRESENT) return false;
       return !q || String(a.chest) === q || String(a.name || '').toLowerCase().indexOf(q) >= 0 || a.program.toLowerCase().indexOf(q) >= 0;
     });
     var by = {}; pend.forEach(function (a) { (by[a.program] = by[a.program] || []).push(a); });
