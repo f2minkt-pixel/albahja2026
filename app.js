@@ -790,8 +790,16 @@
       return '<button class="item" data-student="' + esc(r.chest) + '" style="border:0;width:100%;text-align:left;cursor:pointer">' +
         '<span class="chest">' + esc(r.chest) + '</span><div class="who"><b>' + esc(r.name) + '</b><div class="meta"><span>' + esc(r.gender) + '</span><span>' + esc(r.cls) +
         '</span><span>' + esc(shortGroup(r.group)) + '</span><span>' + en.length + ' item' + (en.length === 1 ? '' : 's') + ' · ' + sel + ' selected</span><span style="color:' + (dn && dn === en.length ? 'var(--ok)' : 'inherit') + '">' + dn + ' completed · ' + (en.length - dn) + ' pending</span></div></div>' +
-        '<div class="acts">' + ci(r.chest, r.checkin) + '<span class="pill">View / Edit ›</span></div></button>';
+        '<div class="acts">' + progPill(r.chest) + ci(r.chest, r.checkin) + '<span class="pill">View / Edit ›</span></div></button>';
     }).join('') : '<div class="empty">No student found.</div>';
+  }
+  /** Badge: programs completed out of total, and how many are pending. */
+  function progPill(chest) {
+    var en = (D.assignments || []).filter(function (a) { return String(a.chest) === String(chest); });
+    if (!en.length) return '';
+    var dn = en.filter(entryDone).length, pend = en.length - dn, all = dn === en.length;
+    return '<span class="pill" style="white-space:nowrap;font-weight:700;' + (all ? 'background:#DFF3E4;color:#1E7B3A' : dn ? 'background:#FFF1D6;color:#8A5A00' : 'background:#EEF0F2;color:#444') + '">' +
+      (all ? '✓ All ' + en.length + ' done' : '✓ ' + dn + '/' + en.length + ' done · ' + pend + ' pending') + '</span>';
   }
   function openStudent(chest, s) {
     var r = (D.registrations || []).filter(function (x) { return String(x.chest) === String(chest); })[0];
@@ -1587,7 +1595,7 @@
       var list = regs.filter(function (r) { return match(r, A.q) && (!A.F.gender || AB.sectionOf(r) === A.F.gender); }).sort(function (a, b) { return Number(a.chest) - Number(b.chest); });
       setCount(list.length, 'students');
       el.innerHTML = table(['Chest', 'Name', 'Gender', 'Class', 'Group', 'Phone', 'Sports', 'Arts', 'Check-in', 'Notes', ''], list.map(function (r) {
-        return '<tr><td><span class="chest">' + esc(r.chest) + '</span></td><td><b>' + esc(r.name) + '</b><div class="small muted">' + esc(r.ts) + '</div></td><td>' + esc(r.gender) + '</td><td>' + esc(r.cls) + '</td><td>' + esc(shortGroup(r.group)) + '</td><td>' + esc(r.phone) + '</td>' +
+        return '<tr><td><span class="chest">' + esc(r.chest) + '</span></td><td><b>' + esc(r.name) + '</b><div style="margin-top:4px">' + progPill(r.chest) + '</div><div class="small muted">' + esc(r.ts) + '</div></td><td>' + esc(r.gender) + '</td><td>' + esc(r.cls) + '</td><td>' + esc(shortGroup(r.group)) + '</td><td>' + esc(r.phone) + '</td>' +
           '<td class="small">' + esc(r.sports) + '</td><td class="small">' + esc(r.arts) + '</td><td><button class="btn sm ghost" data-toggle="' + esc(r.chest) + '" style="padding:2px 4px;box-shadow:none">' + ci(r.chest, r.checkin) + '</button></td>' +
           '<td class="small" style="white-space:pre-line;max-width:220px">' + esc(r.notes) + '</td>' +
           '<td style="white-space:nowrap"><button class="btn sm ghost" data-edit="' + esc(r.chest) + '">Edit</button> <button class="btn sm danger" data-del="' + esc(r.chest) + '">Delete</button></td></tr>';
