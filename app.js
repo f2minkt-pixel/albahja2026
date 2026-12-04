@@ -898,10 +898,14 @@
     return '<span class="pill" style="white-space:nowrap;font-weight:700;' + (all ? 'background:#DFF3E4;color:#1E7B3A' : dn ? 'background:#FFF1D6;color:#8A5A00' : 'background:#EEF0F2;color:#444') + '">' +
       (all ? '✓ All ' + en.length + ' done' : '✓ ' + dn + '/' + en.length + ' done · ' + pend + ' pending') + '</span>';
   }
-  function openStudent(chest, s) {
+  function openStudent(chest, s, tab) {
     var r = (D.registrations || []).filter(function (x) { return String(x.chest) === String(chest); })[0];
     if (!r) return;
+    var isSp = function (a) { return AB.categoryOf(a.program) === 'Sports'; };
     var en = (D.assignments || []).filter(function (a) { return String(a.chest) === String(chest); });
+    en = en.filter(function (a) { return !isSp(a); }).concat(en.filter(isSp)); // Arts first
+    var nArts = en.filter(function (a) { return !isSp(a); }).length, nSp = en.length - nArts;
+    tab = tab || (nArts || !nSp ? 'Arts' : 'Sports');
     var results = D.scores ? AB.computeResults(D.assignments, D.scores) : [];
     var hhmm = function (t) { return t ? esc(String(t).slice(5, 16)) : '—'; };
     var row = function (k, v) { return '<dt>' + k + '</dt><dd>' + v + '</dd>'; };
@@ -912,7 +916,8 @@
         var e = b && b.entries.filter(function (x) { return String(x.chest) === String(chest); })[0];
         res = e ? '<span class="pill st-0">Score ' + e.avg + ' · Rank ' + e.rank + '</span>' : '<span class="pill">Not scored</span>';
       }
-      return '<div class="place" style="border-top:1px solid var(--line);border-radius:0;padding:10px 2px;flex-wrap:wrap;gap:8px">' +
+      var cat = isSp(a) ? 'Sports' : 'Arts';
+      return '<div class="place" data-cat="' + cat + '" style="border-top:1px solid var(--line);border-radius:0;padding:10px 2px;flex-wrap:wrap;gap:8px' + (cat === tab ? '' : ';display:none') + '">' +
         '<div class="nm" style="min-width:160px"><b>' + esc(a.program) + '</b><span>Entry ' + esc(a.entry) + ' · ' + esc(a.category) + '</span></div>' +
         (s.role === 'admin' || s.role === 'teacher' ? entryDoneBtn(a) : '<span class="pill ' + (entryDone(a) ? 'st-3' : 'st-1') + '">' + (entryDone(a) ? '✓ Completed' : 'Pending') + '</span>') + res +
         '<select class="pill-sel st-' + stIdx(a.screening) + '" data-entry="' + esc(a.entry) + '" aria-label="Screening status for ' + esc(a.program) + '">' + opts(AB.SCREENING, a.screening) + '</select></div>';
@@ -928,7 +933,9 @@
       row('Check-out', r.checkoutAt ? hhmm(r.checkoutAt) + ' by ' + esc(r.checkoutBy) : '—') +
       row('People with them', esc(Number(r.guests) || 0)) +
       '</dl></div>' +
-      '<h3 style="margin:16px 0 4px">Items (' + en.length + ')</h3><div>' + (items || '<p class="muted small">No items.</p>') + '</div>' +
+      '<h3 style="margin:16px 0 8px">Items (' + en.length + ')</h3>' +
+      '<div class="seg" id="sCat" style="margin-bottom:6px"><button type="button" data-cat-tab="Arts" class="' + (tab === 'Arts' ? 'on' : '') + '">🎨 Arts (' + nArts + ')</button><button type="button" data-cat-tab="Sports" class="' + (tab === 'Sports' ? 'on' : '') + '">⚽ Sports (' + nSp + ')</button></div>' +
+      '<div>' + (items || '<p class="muted small">No items.</p>') + '<p class="muted small" id="sNone" style="margin:8px 2px;' + ((tab === 'Arts' ? nArts : nSp) ? 'display:none' : '') + '">No ' + tab.toLowerCase() + ' items.</p></div>' +
       '<h3 style="margin:16px 0 6px">Notes</h3>' + (r.notes ? '<div class="notes" style="background:var(--gold-l);border-radius:10px;padding:10px 12px;white-space:pre-line;font-size:13px">' + esc(r.notes) + '</div>' : '<p class="muted small" style="margin:0">No notes.</p>') +
       (s.role === 'admin' || s.role === 'teacher' ? '<div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn ghost" data-editstudent="' + esc(r.chest) + '">Edit details</button></div>' : '') +
       '</div>';
@@ -936,8 +943,16 @@
     m.onclick = function (e) {
       if (e.target === m || e.target.closest('[data-close]')) { m.remove(); return; }
       var ed = e.target.closest('[data-editstudent]'); if (ed) { m.remove(); editReg(ed.dataset.editstudent, s); return; }
+      var ct = e.target.closest('[data-cat-tab]');
+      if (ct) {
+        tab = ct.dataset.catTab;
+        $$('[data-cat-tab]', m).forEach(function (b) { b.classList.toggle('on', b === ct); });
+        $$('[data-cat]', m).forEach(function (d) { d.style.display = d.dataset.cat === tab ? '' : 'none'; });
+        var none = $('#sNone', m); none.textContent = 'No ' + tab.toLowerCase() + ' items.'; none.style.display = (tab === 'Arts' ? nArts : nSp) ? 'none' : '';
+        return;
+      }
       var md = e.target.closest('[data-markdone]');
-      if (md) markDone(md, s, function () { m.remove(); openStudent(chest, s); if (current() === 'teacher') paintTeacher(); });
+      if (md) markDone(md, s, function () { m.remove(); openStudent(chest, s, tab); if (current() === 'teacher') paintTeacher(); });
     };
     m.onchange = function (e) { if (e.target.dataset.entry) setScreening(e.target, s); };
   }
