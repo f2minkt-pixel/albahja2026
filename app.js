@@ -602,7 +602,7 @@
   var TSel = {}; // ticked entry IDs for bulk change
   function teacherTabs(on) {
     var b = function (k, label) { return '<button data-tview="' + k + '" class="' + (on === k ? 'on' : '') + '">' + label + '</button>'; };
-    return '<div class="subtabs" id="tView">' + b('roll', 'Program') + b('judge', '⭐ Judging') + b('entries', 'Screening') + b('programs', 'Program status') + b('students', 'Student status') +
+    return '<div class="subtabs" id="tView">' + b('roll', 'Program') + b('pending', '⏳ Pending') + b('judge', '⭐ Judging') + b('entries', 'Screening') + b('programs', 'Program status') + b('students', 'Student status') +
       '<button type="button" data-draw="1">🎡 Lucky Draw</button></div>';
   }
 
@@ -694,7 +694,13 @@
     if (T.view === 'judge') T.view = 'roll';
     var tabs = teacherTabs(T.view);
     view.innerHTML = head('Screening stage', 'Teacher', 'Update each entry\'s status — changes save instantly to the sheet.', s) + tabs +
-      (T.view === 'roll'
+      (T.view === 'pending'
+        ? '<div class="row" style="gap:8px;margin-bottom:10px;flex-wrap:wrap"><div class="seg">' + [['Arts', '🎨 Arts'], ['Sports', '⚽ Sports'], ['', 'Both']].map(function (x) { return '<button type="button" data-pf="cat" data-v="' + x[0] + '" class="' + ((T.pc == null ? 'Arts' : T.pc) === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>' +
+          '<div class="seg">' + [['', 'All'], ['Boys', '👦 Boys session'], ['Girls', '👧 Girls session']].map(function (x) { return '<button type="button" data-pf="sess" data-v="' + x[0] + '" class="' + ((T.ps || '') === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>' +
+          '<button type="button" class="btn sm ghost" onclick="window.print()">🖨 Print</button></div>' +
+          '<div class="bigsearch" style="margin-bottom:10px"><input class="in" id="pq" data-f="pq" type="search" placeholder="Search name, chest no. or program" value="' + esc(T.pq || '') + '" autocomplete="off"></div>' +
+          '<p class="hint" style="margin:0 0 10px">Every program with children still to perform. Girls session = girls, Class 1 boys and Rawdha 1 &amp; 2. Green 🎯 = checked in and ready · orange = not ready yet. Tap a name to open the student.</p><div id="tList"><div class="loading"><span class="spin dark"></span></div></div>'
+        : T.view === 'roll'
         ? secSeg(T.gender, 'eSec') + '<div class="toolbar t3"><select class="in" data-f="program">' + progOpts(T.program, 'Choose a program') + '</select><select class="in" data-f="group">' + opts(AB.GROUPS, T.group, 'All groups') + '</select><span></span></div>' +
           '<p class="hint" style="margin:0 0 10px">Green = checked in and confirmed for this program (ready). Orange = not ready yet — follow up so nobody is missed.</p><div id="tList"><div class="loading"><span class="spin dark"></span></div></div>'
         : T.view === 'students'
@@ -714,7 +720,8 @@
     view.onclick = function (e) {
       var tv = e.target.closest('[data-tview]'); if (tv) { if (tv.dataset.tview === 'judge') { location.hash = '#judge'; return; } T.view = tv.dataset.tview; viewTeacher(); return; }
       var so = e.target.closest('[data-student]'); if (so) { openStudent(so.dataset.student, s); return; }
-      var rp = e.target.closest('[data-rollprog]'); if (rp) { T.program = rp.dataset.rollprog; viewTeacher(); return; }
+      var pf = e.target.closest('[data-pf]'); if (pf) { if (pf.dataset.pf === 'cat') T.pc = pf.dataset.v; else T.ps = pf.dataset.v; $$('[data-pf="' + pf.dataset.pf + '"]').forEach(function (b) { b.classList.toggle('on', b === pf); }); paintPending(); return; }
+      var rp = e.target.closest('[data-rollprog]'); if (rp) { if (rp.dataset.goroll) T.view = 'roll'; T.program = rp.dataset.rollprog; viewTeacher(); return; }
       var tc = pickCat(e, 'tCat'); if (tc) { T.pcat = tc; T.program = ''; viewTeacher(); return; }
       if (e.target.closest('[data-downloads]')) { openDownloads(s.role === 'admin'); return; }
       if (e.target.closest('#tBulkGo')) { bulkScreen(s); return; }
@@ -754,6 +761,7 @@
     if (!D || !$('#tList')) return;
     if (T.view === 'students') { paintStudents(); return; }
     if (T.view === 'roll') { paintRoll(); return; }
+    if (T.view === 'pending') { paintPending(); return; }
     if (T.view === 'programs') {
       $('#tList').innerHTML = programStatusHtml(AB.programList(D.assignments || [], D.scores || null, D.programStatus || []), { gender: T.gender, program: T.program, cat: T.pcat }, true);
       return;
@@ -803,6 +811,41 @@
   }
   /** Student status: one card per student; tap to open everything about them. */
   /** Teacher › Program: who is ready for each program (green) and who is not (orange). */
+  /** Teacher › Pending: every program with children still to perform, program-wise, with chest numbers and names. */
+  function paintPending() {
+    var box = $('#tList'); if (!box) return;
+    var q = (T.pq || '').toLowerCase().trim(), cat = T.pc == null ? 'Arts' : T.pc, ps = T.ps || '';
+    var sessOf = function (a) { return AB.sectionOf(a) === 'Boys' ? 'Boys' : 'Girls'; };
+    var pend = (D.assignments || []).filter(function (a) {
+      if (entryDone(a)) return false;
+      var c = AB.categoryOf(a.program) === 'Sports' ? 'Sports' : 'Arts';
+      if (cat && c !== cat) return false;
+      if (ps && sessOf(a) !== ps) return false;
+      return !q || String(a.chest) === q || String(a.name || '').toLowerCase().indexOf(q) >= 0 || a.program.toLowerCase().indexOf(q) >= 0;
+    });
+    var by = {}; pend.forEach(function (a) { (by[a.program] = by[a.program] || []).push(a); });
+    var names = AB.allPrograms().filter(function (p) { return by[p]; });
+    names = names.filter(function (p) { return AB.categoryOf(p) !== 'Sports'; }).concat(names.filter(function (p) { return AB.categoryOf(p) === 'Sports'; }));
+    var total = pend.length, kids = {}; pend.forEach(function (a) { kids[a.chest] = 1; });
+    var sub = function (a) { return AB.sectionOf(a) === 'Rawdha' ? 2 : a.gender === 'Boys' && sessOf(a) === 'Girls' ? 1 : 0; };
+    var row = function (a) {
+      var nr = notReady(a);
+      return '<button type="button" data-student="' + esc(a.chest) + '" style="display:flex;gap:8px;align-items:center;width:100%;text-align:left;border:0;cursor:pointer;padding:6px 8px;margin:3px 0;border-radius:10px;' + (nr ? 'background:#FFF4E5' : 'background:#E6F4EA') + '">' +
+        '<span class="chest" style="min-width:46px">' + esc(a.chest) + '</span><b class="grow">' + esc(a.name) + '</b>' +
+        '<span class="small muted">' + esc(sub(a) === 2 ? 'Rawdha' : sub(a) === 1 ? 'Class 1 boy' : shortGroup(AB.compGroup(a))) + '</span>' +
+        '<span class="small" style="color:' + (nr ? '#8A4B00' : '#1E7B3A') + ';font-weight:700">' + (nr ? esc(nr) : '🎯 Ready') + '</span></button>';
+    };
+    box.innerHTML = '<div class="small" style="margin-bottom:10px"><b>' + names.length + '</b> programs pending · <b>' + total + '</b> entries · <b>' + Object.keys(kids).length + '</b> children</div>' +
+      (names.length ? names.map(function (p) {
+        var l = by[p];
+        var cols = ['Boys', 'Girls'].map(function (sec) {
+          var x = l.filter(function (a) { return sessOf(a) === sec; }).sort(function (a, b) { return sub(a) - sub(b) || (notReady(a) ? 1 : 0) - (notReady(b) ? 1 : 0) || Number(a.chest) - Number(b.chest); });
+          return x.length ? '<div style="flex:1;min-width:260px;padding:8px 10px;border-radius:12px;background:' + (sec === 'Boys' ? '#EEF5FF' : '#FFF0F6') + '"><div class="small" style="font-weight:800;margin-bottom:4px">' + (sec === 'Boys' ? '👦 Boys session' : '👧 Girls session') + ' — ' + x.length + '</div>' + x.map(row).join('') + '</div>' : '';
+        }).join('');
+        return '<div class="card" style="padding:12px 14px;margin-bottom:12px;break-inside:avoid"><div class="row" style="margin-bottom:6px"><b class="grow" style="font-size:16px">' + esc(p) + ' ' + catPill(AB.categoryOf(p)) + '</b><span class="pill" style="background:#FFF1D6;color:#8A5A00;font-weight:700">' + l.length + ' pending</span>' +
+          '<button class="btn sm ghost noprint" data-rollprog="' + esc(p) + '" data-goroll="1">Open ›</button></div><div class="row" style="gap:10px;align-items:flex-start;flex-wrap:wrap">' + cols + '</div></div>';
+      }).join('') : '<div class="empty">🎉 Nothing pending' + (q ? ' for this search' : '') + '.</div>');
+  }
   function paintRoll() {
     var en = (D.assignments || []).filter(function (a) {
       return (!T.gender || AB.sectionOf(a) === T.gender) && (!T.group || a.group === T.group);
