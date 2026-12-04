@@ -763,12 +763,20 @@
       };
       var card = function (p) {
         var list = by[p], done = list.filter(entryDone), pend = list.filter(function (a) { return !entryDone(a); }), st = stat(p), pct = Math.round(done.length * 100 / list.length);
-        var secs = AB.SECTIONS.map(function (sec) {
-          var l = pend.filter(function (a) { return AB.sectionOf(a) === sec; }).sort(function (x, y) { return (notReady(x) ? 1 : 0) - (notReady(y) ? 1 : 0) || Number(x.chest) - Number(y.chest); });
-          return l.length ? '<div style="margin-top:8px"><div class="small" style="font-weight:700;margin-bottom:2px">' + (sec === 'Boys' ? '👦 Boys' : sec === 'Girls' ? '👧 Girls' : '🧒 Rawdha') + ' — ' + l.length + ' pending</div>' + l.map(chip).join('') + '</div>' : '';
+        // Two sessions: Boys, and Girls (girls + Class 1 boys + Rawdha 1 & 2 boys and girls), each listed separately.
+        var sessOf = function (a) { return AB.sectionOf(a) === 'Boys' ? 'Boys' : 'Girls'; };
+        var SESS = ['Boys', 'Girls'];
+        var sub = function (a) { return AB.sectionOf(a) === 'Rawdha' ? 2 : a.gender === 'Boys' ? 1 : 0; };
+        var secs = SESS.map(function (sec) {
+          var l = pend.filter(function (a) { return sessOf(a) === sec; }).sort(function (x, y) { return sub(x) - sub(y) || (notReady(x) ? 1 : 0) - (notReady(y) ? 1 : 0) || Number(x.chest) - Number(y.chest); });
+          if (!l.length) return '';
+          var parts = sec === 'Boys' ? [['', l]] : [['Girls', l.filter(function (a) { return sub(a) === 0; })], ['Class 1 boys', l.filter(function (a) { return sub(a) === 1; })], ['Rawdha 1 & 2', l.filter(function (a) { return sub(a) === 2; })]];
+          return '<div style="margin-top:10px;padding:8px 10px;border-radius:12px;background:' + (sec === 'Boys' ? '#EEF5FF' : '#FFF0F6') + '"><div class="small" style="font-weight:800;margin-bottom:2px">' +
+            (sec === 'Boys' ? '👦 Boys session' : '👧 Girls session') + ' — ' + l.length + ' pending</div>' +
+            parts.filter(function (x) { return x[1].length; }).map(function (x) { return (x[0] ? '<div class="small muted" style="margin:4px 0 0 3px">' + x[0] + ' (' + x[1].length + ')</div>' : '') + x[1].map(chip).join(''); }).join('') + '</div>';
         }).join('');
-        var cnt = function (sec) { return pend.filter(function (a) { return AB.sectionOf(a) === sec; }).length; };
-        var summ = AB.SECTIONS.filter(cnt).map(function (sec) { return sec + ' ' + cnt(sec); }).join(' · ');
+        var cnt = function (sec) { return pend.filter(function (a) { return sessOf(a) === sec; }).length; };
+        var summ = SESS.filter(cnt).map(function (sec) { return sec + ' ' + cnt(sec); }).join(' · ');
         return '<div class="card" style="padding:14px 16px;margin-bottom:10px' + (st === 'Completed' ? ';opacity:.7' : '') + '">' +
           '<div class="row" style="gap:10px;align-items:flex-start"><div class="grow"><b style="font-size:16px">' + esc(p) + '</b>' +
           '<div style="margin-top:4px"><span class="pill" style="font-weight:700;' + STC[st] + '">' + (st === 'Completed' ? '✓ ' : st === 'Happening' ? '▶ ' : '') + st + '</span></div></div>' +
