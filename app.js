@@ -47,7 +47,7 @@
       (note ? '<div class="small" style="margin-top:4px;color:var(--ink)">📝 ' + esc(note) + '</div>' : '');
   }
   function setSession(role, s) { if (s) sessions[role] = s; else delete sessions[role]; store.set('sessions', sessions); }
-  function sessFor(role) { return sessions[role] || sessions.admin || null; }
+  function sessFor(role) { return sessions[role] || sessions.admin || (role === 'judge' ? sessions.teacher : null) || null; }
 
   // ---------- api ----------
   function api(action, params) {
@@ -537,14 +537,99 @@
   // =====================================================================
   var T = { q: '', group: '', cls: '', gender: '', program: '', status: '', view: 'entries', cat: 'Arts', pcat: 'Arts' };
   var TSel = {}; // ticked entry IDs for bulk change
+  function teacherTabs(on) {
+    var b = function (k, label) { return '<button data-tview="' + k + '" class="' + (on === k ? 'on' : '') + '">' + label + '</button>'; };
+    return '<div class="subtabs" id="tView">' + b('roll', 'Program') + b('judge', '⭐ Judging') + b('entries', 'Screening') + b('programs', 'Program status') + b('students', 'Student status') +
+      '<button type="button" data-draw="1">🎡 Lucky Draw</button></div>';
+  }
+
+  // ---------- Lucky draw: names roll fast, Stop lands on one ----------
+  function viewDraw() {
+    var s = sessFor('teacher');
+    if (!s) return loginCard('teacher', 'Lucky Draw', 'Enter the teacher access code to open the lucky draw.',
+      fld('Your name', 'name', 'autocomplete="name" required') + fld('Phone number', 'phone', 'type="tel" inputmode="tel" required') +
+      fld('Teacher access code', 'code', 'type="password" inputmode="numeric" autocomplete="off" required'), 'Open lucky draw');
+    view.innerHTML = '<div class="row" style="justify-content:flex-end;margin-bottom:8px"><span class="small muted">Signed in as <b>' + esc(s.name) + '</b></span>&nbsp;<button class="btn sm ghost" data-logout="' + esc(s.role) + '">Log out</button></div><div id="drawBox"><div class="loading"><span class="spin dark"></span></div></div>';
+    loadData(s).then(function () { if (current() === 'draw' && $('#drawBox')) openDraw($('#drawBox')); });
+  }
+  function openDraw(box) {
+    var regs = (D && D.registrations || []).filter(function (r) { return r.name; });
+    if (!regs.length) { toast('No students loaded yet — open the page again in a moment.', true); return; }
+    var st = { pool: 'All', onlyIn: false, noRepeat: true, winners: [], timer: null, running: false };
+    var m = box || document.createElement('div'); if (!box) m.className = 'modal';
+    m.innerHTML = '<div class="card" style="max-width:760px;width:100%;margin:0 auto;text-align:center;padding:22px">' +
+      '<div class="row" style="margin-bottom:10px"><h2 class="grow" style="margin:0;text-align:' + (box ? 'center;font-size:30px' : 'left') + '">🎡 Lucky Draw</h2>' + (box ? '' : '<button type="button" class="btn sm ghost" data-dclose="1">Close</button>') + '</div>' +
+      '<div class="seg" id="dPool" style="margin:0 auto 10px;max-width:420px"><button data-pool="All" class="on">All students</button><button data-pool="Boys">Boys</button><button data-pool="Girls">Girls</button></div>' +
+      '<div class="row" style="justify-content:center;gap:16px;margin-bottom:12px;font-size:14px"><label><input type="checkbox" id="dIn"> Only checked-in</label><label><input type="checkbox" id="dNoRep" checked> Skip past winners</label></div>' +
+      '<div id="dCount" class="small muted" style="margin-bottom:8px"></div>' +
+      '<div id="dReel" style="position:relative;height:' + (box ? 280 : 210) + 'px;overflow:hidden;border-radius:18px;background:linear-gradient(180deg,#123d24,#1d5a35 50%,#123d24);color:#fff;display:flex;flex-direction:column;justify-content:center;box-shadow:inset 0 0 30px rgba(0,0,0,.45)">' +
+        '<div id="dPrev" style="opacity:.35;font-size:20px;height:44px;line-height:44px"></div>' +
+        '<div style="border-top:3px solid #F4C842;border-bottom:3px solid #F4C842;background:rgba(244,200,66,.12);padding:8px 10px"><div id="dName" style="font-size:' + (box ? 46 : 34) + 'px;font-weight:800;line-height:1.2">Press Draw</div><div id="dMeta" style="font-size:15px;color:#F4C842;min-height:20px"></div></div>' +
+        '<div id="dNext" style="opacity:.35;font-size:20px;height:44px;line-height:44px"></div></div>' +
+      '<div class="row" style="justify-content:center;gap:12px;margin-top:16px"><button class="btn gold" style="min-width:160px;font-size:20px" id="dGo">🎲 Draw</button><button class="btn" style="min-width:160px;font-size:20px" id="dStop" disabled>✋ Stop</button></div>' +
+      '<div class="small muted" style="margin-top:8px">Tip: press the space bar to draw / stop.</div>' +
+      '<div id="dWin" style="margin-top:14px;text-align:left"></div></div>';
+    if (!box) document.body.appendChild(m);
+    var pool = function () {
+      return regs.filter(function (r) {
+        return (st.pool === 'All' || r.gender === st.pool) && (!st.onlyIn || r.checkin === AB.PRESENT) &&
+          (!st.noRepeat || st.winners.every(function (w) { return String(w.chest) !== String(r.chest); }));
+      });
+    };
+    var count = function () { $('#dCount', m).textContent = pool().length + ' names in the draw'; };
+    var show = function (list, i) {
+      var r = list[i], n = list.length;
+      $('#dName', m).textContent = r.name;
+      $('#dMeta', m).textContent = 'Chest ' + r.chest + ' · ' + (AB.sectionOf(r)) + ' · ' + (r.cls || '');
+      $('#dPrev', m).textContent = list[(i - 1 + n) % n].name;
+      $('#dNext', m).textContent = list[(i + 1) % n].name;
+    };
+    var list = [], idx = 0;
+    var spin = function () {
+      list = pool();
+      if (!list.length) { toast('Nobody left in this draw.', true); return; }
+      list = list.slice().sort(function () { return Math.random() - 0.5; });
+      st.running = true; $('#dGo', m).disabled = true; $('#dStop', m).disabled = false;
+      $('#dReel', m).style.boxShadow = 'inset 0 0 30px rgba(0,0,0,.45)';
+      clearInterval(st.timer);
+      st.timer = setInterval(function () { if (!document.body.contains(m)) { clearInterval(st.timer); return; } idx = (idx + 1) % list.length; show(list, idx); }, 55);
+    };
+    var stop = function () {
+      if (!st.running) return;
+      st.running = false; clearInterval(st.timer); $('#dStop', m).disabled = true;
+      var final = Math.floor(Math.random() * list.length), delay = 60, steps = 14 + Math.floor(Math.random() * 6);
+      idx = (final - steps + list.length * 10) % list.length;
+      var tick = function () {
+        idx = (idx + 1) % list.length; show(list, idx); steps--;
+        if (steps > 0) { delay = delay * 1.18; setTimeout(tick, delay); return; }
+        var w = list[idx]; st.winners.push(w);
+        $('#dReel', m).style.boxShadow = '0 0 0 4px #F4C842, 0 0 40px rgba(244,200,66,.8)';
+        $('#dGo', m).disabled = false; $('#dGo', m).textContent = '🎲 Draw again';
+        $('#dWin', m).innerHTML = '<b>Winners</b><ol style="margin:6px 0 0 20px">' + st.winners.map(function (x) { return '<li>' + esc(x.name) + ' <span class="muted small">· chest ' + esc(x.chest) + '</span></li>'; }).join('') + '</ol>';
+        count();
+      };
+      tick();
+    };
+    var key = function (e) { if (!document.body.contains(m)) { document.removeEventListener('keydown', key); return; } if (e.code === 'Space' && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) { e.preventDefault(); if (st.running) stop(); else if (!$('#dGo', m).disabled) spin(); } };
+    document.addEventListener('keydown', key);
+    var close = function () { clearInterval(st.timer); document.removeEventListener('keydown', key); if (m.parentNode) m.parentNode.removeChild(m); };
+    m.onclick = function (e) {
+      if (e.target === m || e.target.closest('[data-dclose]')) { if (!st.winners.length || confirm('Close the lucky draw?')) close(); return; }
+      var p = e.target.closest('[data-pool]'); if (p && !st.running) { st.pool = p.dataset.pool; $$('[data-pool]', m).forEach(function (b) { b.classList.toggle('on', b === p); }); count(); return; }
+      if (e.target.closest('#dGo')) spin();
+      if (e.target.closest('#dStop')) stop();
+    };
+    m.onchange = function (e) { if (e.target.id === 'dIn') st.onlyIn = e.target.checked; if (e.target.id === 'dNoRep') st.noRepeat = e.target.checked; count(); };
+    count();
+  }
+  document.addEventListener('click', function (e) { if (e.target.closest('[data-draw]')) location.hash = '#draw'; });
   function viewTeacher() {
     var s = sessFor('teacher');
     if (!s) return loginCard('teacher', 'Teacher', 'Screen participants for each program. Your login is recorded.',
       fld('Teacher name', 'name', 'autocomplete="name" required') + fld('Phone number', 'phone', 'type="tel" inputmode="tel" required') +
       fld('Special access code', 'code', 'type="password" inputmode="numeric" autocomplete="off" required'), 'Open screening portal');
-    var tabs = '<div class="subtabs" id="tView"><button data-tview="roll" class="' + (T.view === 'roll' ? 'on' : '') + '">Program</button><button data-tview="entries" class="' + (T.view === 'entries' ? 'on' : '') + '">Screening</button>' +
-      '<button data-tview="programs" class="' + (T.view === 'programs' ? 'on' : '') + '">Program status</button>' +
-      '<button data-tview="students" class="' + (T.view === 'students' ? 'on' : '') + '">Student status</button></div>';
+    if (T.view === 'judge') T.view = 'roll';
+    var tabs = teacherTabs(T.view);
     view.innerHTML = head('Screening stage', 'Teacher', 'Update each entry\'s status — changes save instantly to the sheet.', s) + tabs +
       (T.view === 'roll'
         ? secSeg(T.gender, 'eSec') + '<div class="toolbar t3"><select class="in" data-f="program">' + progOpts(T.program, 'Choose a program') + '</select><select class="in" data-f="group">' + opts(AB.GROUPS, T.group, 'All groups') + '</select><span></span></div>' +
@@ -564,7 +649,7 @@
           '<select class="in" id="tBulkSt" style="width:auto;min-height:40px;color:var(--ink)">' + opts(AB.SCREENING, '', 'Set status…') + '</select>' +
           '<button class="btn gold" id="tBulkGo">Apply</button><button class="btn ghost" id="tBulkClear" style="color:#fff;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.4)">Clear</button></div>');
     view.onclick = function (e) {
-      var tv = e.target.closest('[data-tview]'); if (tv) { T.view = tv.dataset.tview; viewTeacher(); return; }
+      var tv = e.target.closest('[data-tview]'); if (tv) { if (tv.dataset.tview === 'judge') { location.hash = '#judge'; return; } T.view = tv.dataset.tview; viewTeacher(); return; }
       var so = e.target.closest('[data-student]'); if (so) { openStudent(so.dataset.student, s); return; }
       var rp = e.target.closest('[data-rollprog]'); if (rp) { T.program = rp.dataset.rollprog; viewTeacher(); return; }
       var tc = pickCat(e, 'tCat'); if (tc) { T.pcat = tc; T.program = ''; viewTeacher(); return; }
@@ -661,15 +746,23 @@
     });
     if (!T.program) {
       var by = {}; en.forEach(function (a) { var b = by[a.program] = by[a.program] || { r: 0, n: 0 }; if (notReady(a)) b.n++; else b.r++; });
+      en.forEach(function (a) { if (entryDone(a)) by[a.program].d = (by[a.program].d || 0) + 1; });
+      var isDone = function (p) { return by[p].d === by[p].r + by[p].n; };
       var names = AB.allPrograms().filter(function (p) { return by[p]; });
-      $('#tList').innerHTML = names.length ? '<div class="tablewrap"><table><thead><tr><th>Program</th><th class="num">Ready</th><th class="num">Not ready</th><th></th></tr></thead><tbody>' + names.map(function (p) {
-        return '<tr><td><b>' + esc(p) + '</b></td><td class="num" style="color:var(--ok);font-weight:700">' + by[p].r + '</td><td class="num" style="color:#B35C00;font-weight:700">' + by[p].n + '</td>' +
-          '<td><button class="btn sm ghost" data-rollprog="' + esc(p) + '">Open ›</button></td></tr>';
-      }).join('') + '</tbody></table></div>' : '<div class="empty">No entries.</div>';
+      var table = function (title, list) {
+        if (!list.length) return '';
+        list = list.filter(function (p) { return !isDone(p); }).concat(list.filter(isDone));
+        return '<h3 style="margin:14px 0 8px">' + title + '</h3><div class="tablewrap"><table><thead><tr><th>Program</th><th class="num">Ready</th><th class="num">Not ready</th><th class="num">Done</th><th></th></tr></thead><tbody>' + list.map(function (p) {
+          var d = isDone(p);
+          return '<tr' + (d ? ' style="opacity:.6"' : '') + '><td><b>' + esc(p) + '</b>' + (d ? ' <span class="pill st-3">✓ Completed</span>' : '') + '</td><td class="num" style="color:var(--ok);font-weight:700">' + by[p].r + '</td><td class="num" style="color:#B35C00;font-weight:700">' + by[p].n + '</td>' +
+            '<td class="num">' + (by[p].d || 0) + '</td><td><button class="btn sm ghost" data-rollprog="' + esc(p) + '">Open ›</button></td></tr>';
+        }).join('') + '</tbody></table></div>';
+      };
+      $('#tList').innerHTML = names.length ? table('🎨 Arts', names.filter(function (p) { return AB.categoryOf(p) !== 'Sports'; })) + table('⚽ Sports', names.filter(function (p) { return AB.categoryOf(p) === 'Sports'; })) : '<div class="empty">No entries.</div>';
       return;
     }
     en = en.filter(function (a) { return a.program === T.program; }).sort(function (x, y) {
-      return AB.SECTIONS.indexOf(AB.sectionOf(x)) - AB.SECTIONS.indexOf(AB.sectionOf(y)) || AB.ALL_GROUPS.indexOf(AB.compGroup(x)) - AB.ALL_GROUPS.indexOf(AB.compGroup(y)) || Number(x.chest) - Number(y.chest);
+      return (entryDone(x) ? 1 : 0) - (entryDone(y) ? 1 : 0) || AB.SECTIONS.indexOf(AB.sectionOf(x)) - AB.SECTIONS.indexOf(AB.sectionOf(y)) || AB.ALL_GROUPS.indexOf(AB.compGroup(x)) - AB.ALL_GROUPS.indexOf(AB.compGroup(y)) || Number(x.chest) - Number(y.chest);
     });
     var ready = en.filter(function (a) { return !notReady(a); }), rest = en.filter(function (a) { return notReady(a); });
     var card = function (a, orange) {
@@ -1191,18 +1284,19 @@
   var TEAM_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
   function viewJudge() {
     var s = sessFor('judge');
-    if (!s) return loginCard('judge', 'Judge Panel', 'Choose the program you are judging. Participants are shown by chest number only.',
+    if (!s) return loginCard('judge', 'Judge Panel', 'Choose the program you are judging. Teachers who are signed in can judge any program from the Teacher page.',
       fld('Judge name', 'name', 'autocomplete="name" required') +
       '<div class="field"><label class="f" for="f_program">Program / event</label><select class="in" id="f_program" name="program">' + progOpts('', 'Select program') + '</select></div>' +
       fld('Program code <span class="muted" style="font-weight:400">(each program has its own code)</span>', 'code', 'type="password" inputmode="numeric" autocomplete="off" required'), 'Start judging');
-    var isAdmin = s.role === 'admin';
+    var isAdmin = s.role === 'admin' || s.role === 'teacher';
     var allowedProgs = isAdmin ? AB.allPrograms() : (D && D.programs && D.programs.length ? D.programs : (AB.codeKey(s.program) === AB.ALL_SPORTS ? AB.SPORTS.concat(AB.CUSTOM_SPORTS) : [s.program]));
     var program = allowedProgs.indexOf(J.program) >= 0 ? J.program : (isAdmin ? AB.ARTS_BOYS[0] : s.program);
     var canSwitch = allowedProgs.length > 1;
     J.program = program;
-    var cat = AB.categoryOf(program), allowed = AB.gendersFor(program);
+    var cat = AB.categoryOf(program), allowed = AB.gendersFor(program).slice();
+    (D && D.assignments || []).forEach(function (a) { if (a.program === program) { var sc = AB.sectionOf(a); if (allowed.indexOf(sc) < 0) allowed.push(sc); } });
     if (allowed.indexOf(J.gender) < 0) J.gender = allowed[0] || 'Boys';
-    view.innerHTML = head('Judge Panel', 'Judging: ' + esc(program) + ' ' + catPill(cat), 'Score each chest number out of 100. You can change your marks until results are final.', s) +
+    view.innerHTML = (s.role === 'teacher' ? teacherTabs('judge') : '') + head('Judge Panel', 'Judging: ' + esc(program) + ' ' + catPill(cat), 'Score each child out of 100. You can change your marks until results are final.', s) +
       '<div class="toolbar jbar" style="grid-template-columns:' + (canSwitch ? '1.4fr ' : '') + 'auto 1fr auto">' +
       (canSwitch ? '<select class="in" id="jProg">' + (isAdmin ? progOpts(program) : '<optgroup label="Sports events">' + opts(allowedProgs, program) + '</optgroup>') + '</select>' : '') +
       '<div class="seg" id="jGender">' + AB.SECTIONS.map(function (g) { var dis = allowed.indexOf(g) < 0; return '<button data-g="' + g + '" class="' + (J.gender === g ? 'on' : '') + '"' + (dis ? ' disabled title="' + esc(allowed[0] || '') + ' only" style="opacity:.4"' : '') + '>' + g + '</button>'; }).join('') + '</div>' +
@@ -1215,8 +1309,9 @@
     view.onclick = function (e) {
       var g = e.target.closest('[data-g]'); if (g && !g.disabled) { J.gender = g.dataset.g; viewJudge(); return; }
       var st = e.target.closest('[data-done]'); if (st) { setProgramStatus(st, s, J.program, J.gender, st.dataset.done, st.dataset.to); return; }
-      var md = e.target.closest('[data-markdone]'); if (md) { markDone(md, s, function () { if (J.dirty) { var b = $('[data-markdone="' + md.dataset.markdone + '"]'); var a = D.assignments.filter(function (x) { return String(x.entry) === md.dataset.markdone; })[0]; if (b && a) b.outerHTML = entryDoneBtn(a); } else paintJudge(); }); return; }
+      var md = e.target.closest('[data-markdone]'); if (md) { judgeComplete(md, s); return; }
       if (e.target.closest('#jSave')) saveScores(s);
+      var tv = e.target.closest('[data-tview]'); if (tv) { if (J.dirty && !confirm('Discard unsaved scores?')) return; J.dirty = false; T.view = tv.dataset.tview; location.hash = '#teacher'; return; }
     };
     view.onchange = function (e) {
       if (e.target.id === 'jGroup') { J.group = e.target.value; paintJudge(); }
@@ -1249,7 +1344,7 @@
     return (D.assignments || []).filter(function (a) {
       return a.program === J.program && AB.sectionOf(a) === J.gender && (J.gender === 'Rawdha' || !J.group || a.group === J.group) &&
         (!J.selectedOnly || a.screening === 'Selected for Program');
-    }).sort(function (x, y) { return AB.ALL_GROUPS.indexOf(AB.compGroup(x)) - AB.ALL_GROUPS.indexOf(AB.compGroup(y)) || Number(x.chest) - Number(y.chest); });
+    }).sort(function (x, y) { return AB.ALL_GROUPS.indexOf(AB.compGroup(x)) - AB.ALL_GROUPS.indexOf(AB.compGroup(y)) || (entryDone(x) ? 1 : 0) - (entryDone(y) ? 1 : 0) || Number(x.chest) - Number(y.chest); });
   }
   function myScore(chest) {
     var me = sessFor('judge').name;
@@ -1258,7 +1353,7 @@
   function jRest(rest) {
     if (!rest.length) return '';
     return notReadyHead(rest.length, 'j') + rest.map(function (a) {
-      return '<div class="jrow" style="' + ORANGE + ';grid-template-columns:auto 1fr"><span class="chest lg">' + esc(a.chest) + '</span><div><div class="row" style="gap:6px">' + ci(a.chest, a.checkin) +
+      return '<div class="jrow" style="' + ORANGE + ';grid-template-columns:auto 1fr"><span class="chest lg">' + esc(a.chest) + '</span><div>' + (a.name ? '<div style="font-weight:700;margin-bottom:4px">' + esc(a.name) + '</div>' : '') + '<div class="row" style="gap:6px">' + ci(a.chest, a.checkin) +
         '<span class="pill" style="background:#FFE0B2;color:#8A4B00">' + esc(notReady(a)) + '</span></div><div class="small muted" style="margin-top:4px">' + esc(shortGroup(AB.compGroup(a))) + '</div></div></div>';
     }).join('');
   }
@@ -1275,7 +1370,7 @@
       var cg = AB.compGroup(a);
       if (cg !== lastGroup) { lastGroup = cg; sep = groupHead(J.program, J.gender, cg); }
       return sep + '<div class="jrow' + (m ? ' saved' : '') + '"><span class="chest lg">' + esc(a.chest) + '</span>' +
-        '<div><div class="row" style="gap:6px">' + ci(a.chest, a.checkin) + attPill(a) +
+        '<div>' + (a.name ? '<div style="font-weight:700;margin-bottom:4px">' + esc(a.name) + '</div>' : '') + '<div class="row" style="gap:6px">' + ci(a.chest, a.checkin) + attPill(a) +
           (team ? '<select class="pill-sel" data-team="' + esc(a.chest) + '" aria-label="Team for chest ' + esc(a.chest) + '" style="background-color:#E3F1FF;color:#1F5FAE">' +
             '<option value="">No team</option>' + TEAM_LETTERS.map(function (t) { return '<option value="' + t + '"' + (J.teams[a.chest] === t ? ' selected' : '') + '>Team ' + t + '</option>'; }).join('') + '</select>' : '') +
           '</div>' + (m ? '<div class="small" style="margin-top:4px;color:var(--ok)">saved ' + esc(m.score) + (m.team ? ' · Team ' + esc(m.team) : '') + '</div>' : '') +
@@ -1365,6 +1460,31 @@
       loadData(s).then(function () { var c = current(); if (c === 'admin') paintAdminList(); else if (c === 'teacher') paintTeacher(); else paintJudge(); });
     });
   }
+  /** Judge: Mark completed also saves this child's typed score, then moves them to the bottom (other typed scores are kept). */
+  function judgeComplete(md, s) {
+    var a = D.assignments.filter(function (x) { return String(x.entry) === md.dataset.markdone; })[0];
+    var inp = a && $('[data-score="' + a.chest + '"]'), v = inp ? inp.value : '';
+    var keep = {}; $$('[data-score]').forEach(function (x) { var rm = $('[data-remarks="' + x.dataset.score + '"]'); keep[x.dataset.score] = [x.value, rm ? rm.value : '']; });
+    var repaint = function () {
+      if (a) delete keep[a.chest];
+      paintJudge();
+      Object.keys(keep).forEach(function (c) { var x = $('[data-score="' + c + '"]'), rm = $('[data-remarks="' + c + '"]'); if (x && keep[c][0] !== x.value) x.value = keep[c][0]; if (rm && keep[c][1] !== rm.value) rm.value = keep[c][1]; });
+      J.dirty = $$('[data-score]').some(function (x) { var m = myScore(x.dataset.score); return x.value !== (m ? String(m.score) : ''); });
+      paintJudgeSum();
+    };
+    if (md.dataset.to !== '1' || !a || v === '') { markDone(md, s, repaint); return; }
+    var n = Number(v);
+    if (isNaN(n) || n < 0 || n > 100) { toast('Score must be between 0 and 100.', true); inp.focus(); return; }
+    var rm = $('[data-remarks="' + a.chest + '"]');
+    md.disabled = true; md.innerHTML = '<span class="spin dark"></span>';
+    api('score', { token: s.token, program: J.program, entries: [{ chest: a.chest, score: n, remarks: rm ? rm.value : '', team: J.teams[a.chest] || '' }] }).then(function (r) {
+      if (!r.ok) { md.disabled = false; md.textContent = 'Mark completed'; toast(r.error, true); return; }
+      var me = sessFor('judge').name, row = { program: J.program, chest: a.chest, judge: me, score: n, remarks: rm ? rm.value : '', team: J.teams[a.chest] || '' };
+      D.scores = (D.scores || []).filter(function (x) { return !(x.program === J.program && String(x.chest) === String(a.chest) && x.judge === me); }).concat([row]);
+      md.disabled = false;
+      markDone(md, s, repaint);
+    });
+  }
   function paintJudgeSum() {
     var inputs = $$('[data-score]'), filled = inputs.filter(function (i) { return i.value !== ''; }).length;
     var el = $('#jSum'); if (el) el.innerHTML = '<b>' + inputs.length + '</b> participants · <b>' + filled + '</b> scored' + (J.dirty ? ' · <span style="color:var(--gold)">unsaved changes</span>' : '');
@@ -1422,6 +1542,7 @@
     if (!D || !$('#aBody')) return;
     $('#aActions').innerHTML = (D.sheetUrl ? '<a class="btn ghost sm" href="' + esc(D.sheetUrl) + '" target="_blank" rel="noopener">Open Google Sheet ↗</a>' : '') +
       '<button class="btn gold sm" data-downloads="1">⬇ Downloads</button><button class="btn ghost sm" data-export="1">Export this tab (CSV)</button><button class="btn ghost sm" data-refresh="1">Refresh</button>' +
+      '<button class="btn sm gold" data-draw="1">🎡 Lucky Draw</button>' +
       '<button class="btn sm ' + (AB.regOpen() ? 'gold' : 'ghost') + '" data-regtoggle="1">' + (AB.regOpen() ? '🔓 Registration OPEN — close it' : '🔒 Registration closed — open it') + '</button>' +
       (AB.regOpen() ? '' : '<a class="btn ghost sm" href="#register">+ Add a student (admin)</a>') +
       '<button class="btn sm danger" data-resetevent="1">Reset marks &amp; status for event day</button>' +
@@ -1752,6 +1873,6 @@
     toast('Exported ' + tab + ' (' + (rows || []).length + ' rows)');
   }
 
-  var VIEWS = { home: viewHome, register: viewRegister, scoreboard: viewScoreboard, teacher: viewTeacher, volunteer: viewVolunteer, judge: viewJudge, admin: viewAdmin };
+  var VIEWS = { draw: viewDraw, home: viewHome, register: viewRegister, scoreboard: viewScoreboard, teacher: viewTeacher, volunteer: viewVolunteer, judge: viewJudge, admin: viewAdmin };
   route();
 })();

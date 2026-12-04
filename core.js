@@ -27,7 +27,12 @@ var AB = (function () {
   var DEFAULT_MINUTES = 3; // average time per child on stage; admin can change it per program
   function isRawdha(cls) { return RAWDHA_CLASSES.indexOf(cls) >= 0; }
   /** Viewing/competition section of a registration or entry: Boys, Girls, or Rawdha (mixed). */
-  function sectionOf(x) { return isRawdha(x.cls) ? 'Rawdha' : x.gender; }
+  function sectionOf(x) {
+    if (isRawdha(x.cls)) return 'Rawdha';
+    // Class 1 boys take part in arts with the girls (sports stay with the boys).
+    if (x.gender === 'Boys' && x.cls === 'Class 1' && x.program && !isSport(x.program) && x.program !== ALL_SPORTS) return 'Girls';
+    return x.gender;
+  }
   /** Competition group: Rawdha is one combined group regardless of age group. */
   function compGroup(x) { return isRawdha(x.cls) ? RAWDHA_GROUP : x.group; }
   var SPORTS = ['Football', 'VolleyBall', 'Tug of War', 'Arm Wrestling', 'Sack Race', 'Lemon & Spoon',
@@ -381,7 +386,7 @@ var AB = (function () {
       var mine = judgePrograms(s);
       out.programs = mine;
       out.assignments = assigns.filter(function (a) { return mine.indexOf(a.program) >= 0; })
-        .map(function (a) { return { entry: a.entry, chest: a.chest, gender: a.gender, cls: a.cls, group: a.group, program: a.program, category: a.category, screening: a.screening, checkin: a.checkin, done: a.done, doneAt: a.doneAt, attending: a.attending }; });
+        .map(function (a) { return { entry: a.entry, chest: a.chest, name: a.name, gender: a.gender, cls: a.cls, group: a.group, program: a.program, category: a.category, screening: a.screening, checkin: a.checkin, done: a.done, doneAt: a.doneAt, attending: a.attending }; });
       out.scores = db.load('Scores').filter(function (x) { return x.judge === s.name && mine.indexOf(x.program) >= 0; });
       out.programStatus = db.load('Program_Status').filter(function (x) { return mine.indexOf(x.program) >= 0; });
       return out;
@@ -396,6 +401,7 @@ var AB = (function () {
       out.sheetUrl = env.sheetUrl ? env.sheetUrl() : '';
       out.judgeCodes = judgeCodes(db, env);
     }
+    if (s.role === 'teacher') out.scores = db.load('Scores').filter(function (x) { return x.judge === s.name; });
     return out;
   }
 
@@ -549,7 +555,7 @@ var AB = (function () {
   function score(db, env, s, p) {
     var program = s.role === 'judge' ? (p.program || s.program) : p.program;
     if (s.role === 'judge' && judgePrograms(s).indexOf(program) < 0) fail('Your judge code is not for ' + program + '.');
-    var judge = s.role === 'judge' ? s.name : clean(p.judgeName || 'Admin', 60);
+    var judge = s.role === 'judge' || s.role === 'teacher' ? s.name : clean(p.judgeName || 'Admin', 60);
     if (allPrograms().indexOf(program) < 0) fail('Unknown program.');
     var assigns = db.load('Program_Assignments').filter(function (a) { return a.program === program; });
     var list = (p.entries || []).filter(function (e) { return e && e.score !== '' && e.score != null; });
@@ -894,7 +900,7 @@ var AB = (function () {
     screen: ['admin', 'teacher'], screenMany: ['admin', 'teacher'],
     checkin: ['admin', 'volunteer'],
     note: ['admin', 'volunteer'],
-    score: ['admin', 'judge'],
+    score: ['admin', 'judge', 'teacher'],
     updateReg: ['admin', 'teacher'], deleteReg: ['admin'], deleteScore: ['admin'],
     setStatus: ['admin', 'judge', 'teacher'], cleanupRawdha: ['admin'], setGuests: ['admin', 'volunteer'], setJudgeCode: ['admin'],
     markDone: ['admin', 'teacher', 'judge'], setSetting: ['admin'], renameProgram: ['admin'], resetEvent: ['admin'], aiPlan: ['admin'], aiApply: ['admin'], setAttending: ['admin', 'volunteer'],
