@@ -205,7 +205,7 @@
     document.body.dataset.view = v;
     $$('#nav a').forEach(function (a) { a.classList.toggle('on', a.dataset.v === v); });
     clearInterval(timer); timer = null;
-    view.onclick = view.onchange = view.oninput = view.onkeydown = null;
+    view.onclick = view.onchange = view.oninput = view.onkeydown = view.onsubmit = null;
     VIEWS[v]();
   }
   document.addEventListener('click', function (e) {
@@ -286,8 +286,38 @@
       '<div class="tiles">' +
       tile('#register', 'main', '✍️', '', 'Student Registration', 'Register a child for arts and sports items') +
       tile('#scoreboard', '', '🏆', 'background:var(--gold-l)', 'Live Scoreboard', 'Results and program status') +
+      tile('#parent', '', '👪', 'background:#FDECEF', 'Parents — Lucky Draw', 'Add your name to enter the parents\' lucky draw') +
       tile('#teacher', '', '📋', 'background:#E7EEFB', 'Teacher Login', 'Screening, programs and students') +
       '</div></section>';
+  }
+
+  // ---------- Parents: add a name for the lucky draw (public, from the home screen) ----------
+  function viewParent() {
+    var sett = store.get('settings', {}) || {};
+    var paint = function (st, done) {
+      var open = st.parentsOpen !== false, ses = st.parentSession || '';
+      view.innerHTML = '<section class="card" style="max-width:520px;margin:0 auto;text-align:center"><div style="font-size:44px">👪</div><h2 style="margin:4px 0">Parents\' Lucky Draw</h2>' +
+        (ses ? '<p class="pill st-3" style="display:inline-block;margin:4px 0 8px">' + esc(ses) + '</p>' : '') +
+        (done ? '<p style="font-size:18px;margin:12px 0">✅ Thank you, <b>' + esc(done) + '</b>!<br>Your name is in the lucky draw.</p><button class="btn gold" id="pAgain">Add another name</button> <a class="btn ghost" href="#home">Home</a>'
+        : !open ? '<p class="muted" style="margin:12px 0">Name entry is closed right now. Please wait for the next session.</p><a class="btn ghost" href="#home">Home</a>'
+        : '<p class="muted small" style="margin:0 0 12px">Type your name to enter the lucky draw.</p><form id="pForm" style="text-align:left">' +
+          fld('Your full name', 'name', 'autocomplete="name" maxlength="60" required', 'At least two names, e.g. Abdul Rahman') +
+          '<button class="btn gold" style="width:100%" type="submit">Add my name</button></form>') + '</section>';
+    };
+    paint(sett, '');
+    api('programs', {}).then(function (r) { if (current() === 'parent' && r && r.settings && !$('#pAgain')) { var f = $('#f_name'), v = f ? f.value : ''; sett = r.settings; paint(sett, ''); if (v && $('#f_name')) $('#f_name').value = v; } });
+    view.onclick = function (e) { if (e.target.closest('#pAgain')) paint(sett, ''); };
+    view.onsubmit = function (e) {
+      if (e.target.id !== 'pForm') return; e.preventDefault();
+      var btn = $('button[type=submit]', e.target), name = $('#f_name').value.replace(/\s+/g, ' ').trim();
+      if (name.split(' ').length < 2) { toast('Please type your full name (at least two names).', true); return; }
+      busy(btn, true);
+      api('parentName', { name: name }).then(function (r) {
+        busy(btn, false);
+        if (!r.ok) { toast(r.error || 'Could not add the name.', true); return; }
+        paint(sett, r.parent.name); confetti();
+      });
+    };
   }
 
   // =====================================================================
@@ -617,14 +647,27 @@
   }
   function openDraw(box) {
     var regs = (D && D.registrations || []).filter(function (r) { return r.name; });
-    if (!regs.length) { toast('No students loaded yet — open the page again in a moment.', true); return; }
-    var st = { pool: 'All', onlyIn: false, noRepeat: true, winners: [], timer: null, running: false };
+    var sess = sessFor('teacher') || sessFor('admin');
+    var doneChest = {};
+    (D && D.assignments || []).forEach(function (a) { if (entryDone(a)) doneChest[String(a.chest)] = 1; });
+    var set0 = store.get('settings', {}) || {};
+    var st = { pool: 'All', onlyIn: false, onlyDone: false, noRepeat: true, winners: [], timer: null, poll: null, running: false,
+      parents: (D && D.parents) || [], psess: '', from: 1, to: 100, inSession: set0.parentSession || '', open: set0.parentsOpen !== false };
     var m = box || document.createElement('div'); if (!box) m.className = 'modal';
+    var segBtn = function (k, label) { return '<button data-pool="' + k + '"' + (k === 'All' ? ' class="on"' : '') + '>' + label + '</button>'; };
     m.innerHTML = '<div class="card" style="max-width:760px;width:100%;margin:0 auto;text-align:center;padding:22px">' +
       '<div class="row" style="margin-bottom:10px"><h2 class="grow" style="margin:0;text-align:' + (box ? 'center;font-size:30px' : 'left') + '">🎡 Lucky Draw</h2>' + (box ? '' : '<button type="button" class="btn sm ghost" data-dclose="1">Close</button>') + '</div>' +
-      '<div class="seg" id="dPool" style="margin:0 auto 10px;max-width:420px"><button data-pool="All" class="on">All students</button><button data-pool="Boys">Boys</button><button data-pool="Girls">Girls</button></div>' +
-      '<div class="row" style="justify-content:center;gap:16px;margin-bottom:12px;font-size:14px"><label><input type="checkbox" id="dIn"> Only checked-in</label><label><input type="checkbox" id="dNoRep" checked> Skip past winners</label></div>' +
-      '<div id="dCount" class="small muted" style="margin-bottom:8px"></div>' +
+      '<div class="seg" id="dPool" style="margin:0 auto 10px;max-width:640px;flex-wrap:wrap">' + segBtn('All', 'All students') + segBtn('Boys', 'Boys') + segBtn('Girls', 'Girls') + segBtn('Parents', '👪 Parents') + segBtn('Numbers', '🔢 Numbers') + '</div>' +
+      '<div id="dOptS" class="row" style="justify-content:center;gap:16px;margin-bottom:12px;font-size:14px;flex-wrap:wrap"><label><input type="checkbox" id="dIn"> Only checked-in</label><label><input type="checkbox" id="dDone"> Only completed students</label></div>' +
+      '<div id="dOptP" style="display:none;margin-bottom:12px;font-size:14px">' +
+        '<div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:8px"><label>Draw from <select class="in" id="dPSess" style="width:auto;min-height:36px"></select></label></div>' +
+        '<div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap;background:var(--green-ll);border-radius:12px;padding:8px">' +
+          '<span class="small"><b>Name input (home screen):</b></span><button type="button" class="btn sm" id="dOpen"></button>' +
+          '<input class="in" id="dSessName" placeholder="Session name, e.g. Session 1" maxlength="40" style="width:200px;min-height:36px"><button type="button" class="btn sm gold" id="dSessSave">Save session</button></div>' +
+        '<div id="dPList" style="margin-top:8px;max-height:160px;overflow:auto;text-align:left;font-size:14px;border:1px solid var(--line);border-radius:10px;padding:6px 10px"></div></div>' +
+      '<div id="dOptN" class="row" style="display:none;justify-content:center;gap:8px;margin-bottom:12px;font-size:15px"><label>From <input class="in" type="number" id="dFrom" value="1" style="width:100px;min-height:36px;text-align:center"></label><label>To <input class="in" type="number" id="dTo" value="100" style="width:100px;min-height:36px;text-align:center"></label></div>' +
+      '<div class="row" style="justify-content:center;gap:16px;margin-bottom:8px;font-size:14px"><label><input type="checkbox" id="dNoRep" checked> Skip past winners</label></div>' +
+      '<div id="dCount" class="small muted" style="margin-bottom:8px;font-weight:600"></div>' +
       '<div id="dReel" style="position:relative;height:' + (box ? 280 : 210) + 'px;overflow:hidden;border-radius:18px;background:linear-gradient(180deg,#123d24,#1d5a35 50%,#123d24);color:#fff;display:flex;flex-direction:column;justify-content:center;box-shadow:inset 0 0 30px rgba(0,0,0,.45)">' +
         '<div id="dPrev" style="opacity:.35;font-size:20px;height:44px;line-height:44px"></div>' +
         '<div style="border-top:3px solid #F4C842;border-bottom:3px solid #F4C842;background:rgba(244,200,66,.12);padding:8px 10px"><div id="dName" style="font-size:' + (box ? 46 : 34) + 'px;font-weight:800;line-height:1.2">Press Draw</div><div id="dMeta" style="font-size:15px;color:#F4C842;min-height:20px"></div></div>' +
@@ -633,24 +676,56 @@
       '<div class="small muted" style="margin-top:8px">Tip: press the space bar to draw / stop.</div>' +
       '<div id="dWin" style="margin-top:14px;text-align:left"></div></div>';
     if (!box) document.body.appendChild(m);
+    // Everything in the draw is { key, name, meta }.
+    var stu = function (r) { return { key: 'S' + r.chest, name: r.name, meta: 'Chest ' + r.chest + ' · ' + AB.sectionOf(r) + ' · ' + (r.cls || '') }; };
+    var par = function (r) { return { key: 'P' + r.id, name: r.name, meta: '👪 Parent' + (r.session ? ' · ' + r.session : '') }; };
+    var won = function (k) { return st.noRepeat && st.winners.some(function (w) { return w.key === k; }); };
+    var parentsIn = function () { return st.parents.filter(function (r) { return !st.psess || String(r.session || '') === (st.psess === '-' ? '' : st.psess); }); };
     var pool = function () {
-      return regs.filter(function (r) {
-        return (st.pool === 'All' || r.gender === st.pool) && (!st.onlyIn || r.checkin === AB.PRESENT) &&
-          (!st.noRepeat || st.winners.every(function (w) { return String(w.chest) !== String(r.chest); }));
-      });
+      var out;
+      if (st.pool === 'Numbers') {
+        var a = Math.floor(Number(st.from)), b = Math.floor(Number(st.to)); out = [];
+        if (isNaN(a) || isNaN(b) || b < a || b - a > 100000) return [];
+        for (var n = a; n <= b; n++) out.push({ key: 'N' + n, name: String(n), meta: 'Number ' + a + ' – ' + b });
+      } else if (st.pool === 'Parents') out = parentsIn().map(par);
+      else out = regs.filter(function (r) {
+        return (st.pool === 'All' || r.gender === st.pool) && (!st.onlyIn || r.checkin === AB.PRESENT) && (!st.onlyDone || doneChest[String(r.chest)]);
+      }).map(stu);
+      return out.filter(function (x) { return !won(x.key); });
     };
-    var count = function () { $('#dCount', m).textContent = pool().length + ' names in the draw'; };
+    var paintParents = function () {
+      var sessions = []; st.parents.forEach(function (r) { var k = String(r.session || ''); if (sessions.indexOf(k) < 0) sessions.push(k); });
+      var sel = $('#dPSess', m);
+      sel.innerHTML = '<option value="">All sessions (' + st.parents.length + ')</option>' + sessions.map(function (k) {
+        var v = k || '-', n = st.parents.filter(function (r) { return String(r.session || '') === k; }).length;
+        return '<option value="' + esc(v) + '"' + (st.psess === v ? ' selected' : '') + '>' + esc(k || 'No session name') + ' (' + n + ')</option>';
+      }).join('');
+      var ob = $('#dOpen', m); ob.textContent = st.open ? '🟢 Open — tap to close' : '🔴 Closed — tap to open';
+      if (document.activeElement !== $('#dSessName', m)) $('#dSessName', m).value = st.inSession;
+      var list = parentsIn().slice().reverse();
+      $('#dPList', m).innerHTML = '<div class="small muted" style="margin-bottom:4px"><b>' + list.length + '</b> parent name' + (list.length === 1 ? '' : 's') + (st.psess ? ' in this session' : '') + ' · updates live' + (st.inSession ? ' · new names go to <b>' + esc(st.inSession) + '</b>' : '') + '</div>' +
+        (list.length ? list.map(function (r) {
+          return '<div class="row" style="gap:6px;padding:3px 0;border-top:1px solid var(--line)"><span class="grow">' + esc(r.name) + ' <span class="muted small">' + esc(r.session || '') + ' ' + esc(hm(r.ts)) + '</span></span><button type="button" class="btn sm ghost" data-pdel="' + esc(r.id) + '" title="Remove">✕</button></div>';
+        }).join('') : '<div class="muted small">No names yet. Parents add their name from the home screen.</div>');
+    };
+    var count = function () {
+      var n = pool().length;
+      $('#dCount', m).textContent = st.pool === 'Parents' ? n + ' parent names in the draw (' + st.parents.length + ' parent names in total)' : st.pool === 'Numbers' ? n + ' numbers in the draw' : n + ' names in the draw';
+      $('#dOptS', m).style.display = st.pool === 'Parents' || st.pool === 'Numbers' ? 'none' : '';
+      $('#dOptP', m).style.display = st.pool === 'Parents' ? '' : 'none';
+      $('#dOptN', m).style.display = st.pool === 'Numbers' ? 'flex' : 'none';
+      if (st.pool === 'Parents') paintParents();
+    };
     var show = function (list, i) {
       var r = list[i], n = list.length;
-      $('#dName', m).textContent = r.name;
-      $('#dMeta', m).textContent = 'Chest ' + r.chest + ' · ' + (AB.sectionOf(r)) + ' · ' + (r.cls || '');
+      $('#dName', m).textContent = r.name; $('#dMeta', m).textContent = r.meta;
       $('#dPrev', m).textContent = list[(i - 1 + n) % n].name;
       $('#dNext', m).textContent = list[(i + 1) % n].name;
     };
     var list = [], idx = 0;
     var spin = function () {
       list = pool();
-      if (!list.length) { toast('Nobody left in this draw.', true); return; }
+      if (!list.length) { toast(st.pool === 'Numbers' ? 'Check the From / To numbers.' : 'Nobody left in this draw.', true); return; }
       list = list.slice().sort(function () { return Math.random() - 0.5; });
       st.running = true; $('#dGo', m).disabled = true; $('#dStop', m).disabled = false;
       $('#dReel', m).style.boxShadow = 'inset 0 0 30px rgba(0,0,0,.45)';
@@ -668,21 +743,61 @@
         var w = list[idx]; st.winners.push(w); confetti();
         $('#dReel', m).style.boxShadow = '0 0 0 4px #F4C842, 0 0 40px rgba(244,200,66,.8)';
         $('#dGo', m).disabled = false; $('#dGo', m).textContent = '🎲 Draw again';
-        $('#dWin', m).innerHTML = '<b>Winners</b><ol style="margin:6px 0 0 20px">' + st.winners.map(function (x) { return '<li>' + esc(x.name) + ' <span class="muted small">· chest ' + esc(x.chest) + '</span></li>'; }).join('') + '</ol>';
+        $('#dWin', m).innerHTML = '<b>Winners</b><ol style="margin:6px 0 0 20px">' + st.winners.map(function (x) { return '<li>' + esc(x.name) + ' <span class="muted small">· ' + esc(x.meta) + '</span></li>'; }).join('') + '</ol>';
         count();
       };
       tick();
     };
+    // Live parent names: refresh every 5 seconds while the draw is open.
+    var refresh = function () {
+      if (!document.body.contains(m)) { clearInterval(st.poll); return; }
+      if (!sess || document.hidden) return;
+      api('parents', { token: sess.token }).then(function (r) {
+        if (!r || !r.ok) return;
+        st.parents = r.parents || [];
+        if (r.settings) { st.open = r.settings.parentsOpen !== false; if (document.activeElement !== $('#dSessName', m)) st.inSession = r.settings.parentSession || ''; }
+        if (!st.running) count();
+      });
+    };
+    st.poll = setInterval(refresh, 5000); refresh();
+    var saveSetting = function (key, value, btn) {
+      if (!sess) return; busy(btn, true);
+      api('setSetting', { token: sess.token, key: key, value: value }).then(function (r) {
+        busy(btn, false);
+        if (!r.ok) { toast(r.error || 'Could not save.', true); return; }
+        if (key === 'parentsOpen') st.open = r.value === 'yes'; else st.inSession = r.value;
+        toast(key === 'parentsOpen' ? (st.open ? 'Parent name input is open' : 'Parent name input is closed') : (r.value ? 'Session: ' + r.value : 'Session name cleared'));
+        count();
+      });
+    };
     var key = function (e) { if (!document.body.contains(m)) { document.removeEventListener('keydown', key); return; } if (e.code === 'Space' && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) { e.preventDefault(); if (st.running) stop(); else if (!$('#dGo', m).disabled) spin(); } };
     document.addEventListener('keydown', key);
-    var close = function () { clearInterval(st.timer); document.removeEventListener('keydown', key); if (m.parentNode) m.parentNode.removeChild(m); };
+    var close = function () { clearInterval(st.timer); clearInterval(st.poll); document.removeEventListener('keydown', key); if (m.parentNode) m.parentNode.removeChild(m); };
     m.onclick = function (e) {
       if (e.target === m || e.target.closest('[data-dclose]')) { if (!st.winners.length || confirm('Close the lucky draw?')) close(); return; }
       var p = e.target.closest('[data-pool]'); if (p && !st.running) { st.pool = p.dataset.pool; $$('[data-pool]', m).forEach(function (b) { b.classList.toggle('on', b === p); }); count(); return; }
+      if (e.target.closest('#dOpen')) { saveSetting('parentsOpen', st.open ? 'no' : 'yes', e.target.closest('#dOpen')); return; }
+      if (e.target.closest('#dSessSave')) { saveSetting('parentSession', $('#dSessName', m).value, e.target.closest('#dSessSave')); return; }
+      var del = e.target.closest('[data-pdel]');
+      if (del) {
+        var who = st.parents.filter(function (r) { return r.id === del.dataset.pdel; })[0];
+        if (!who || !confirm('Remove "' + who.name + '" from the parent names?')) return;
+        api('parentDelete', { token: sess.token, id: who.id }).then(function (r) { if (!r.ok) { toast(r.error || 'Could not remove.', true); return; } st.parents = r.parents || []; count(); });
+        return;
+      }
       if (e.target.closest('#dGo')) spin();
       if (e.target.closest('#dStop')) stop();
     };
-    m.onchange = function (e) { if (e.target.id === 'dIn') st.onlyIn = e.target.checked; if (e.target.id === 'dNoRep') st.noRepeat = e.target.checked; count(); };
+    m.onchange = function (e) {
+      var id = e.target.id;
+      if (id === 'dIn') st.onlyIn = e.target.checked;
+      if (id === 'dDone') st.onlyDone = e.target.checked;
+      if (id === 'dNoRep') st.noRepeat = e.target.checked;
+      if (id === 'dPSess') st.psess = e.target.value;
+      if (id === 'dSessName') return;
+      count();
+    };
+    m.oninput = function (e) { if (e.target.id === 'dFrom') st.from = e.target.value; if (e.target.id === 'dTo') st.to = e.target.value; if (e.target.id === 'dFrom' || e.target.id === 'dTo') count(); };
     count();
   }
   document.addEventListener('click', function (e) { if (e.target.closest('[data-draw]')) location.hash = '#draw'; });
@@ -1010,6 +1125,7 @@
     ['programwise', 'Program-wise registrations', 'Pick one program or all: every registered student with check-in, screening and program status'],
     ['screening', 'Screening list (Arts)', 'All statuses, or only Confirmed Reg / Screening Pending / Need Practice / Selected for Program'],
     ['programs', 'Program sheets', 'Every Arts & Sports program, participants by section and age group'],
+    ['completed', 'Completed students', 'Pick one program or all: every child marked completed, who marked it and when'],
     ['attendance', 'Attendance', 'Present / not present / checked out, times, people with them, notes'],
     ['classwise', 'Class-wise list', 'Students grouped by Madrasa class'],
     ['status', 'Program status & time', 'Not started / happening / completed, notes, and time (entries × minutes)'],
@@ -1064,6 +1180,26 @@
           rows: en.map(function (a, i) {
             var sc = AB.sectionOf(a);
             return [i + 1, a.chest, a.name, sc, a.cls, sc === 'Rawdha' ? '' : shortGroup(a.group), ciTxt(a.checkin)].concat(arts ? [a.screening || ''] : []).concat([pst[pn + '|' + sc + '|' + AB.compGroup(a)] || 'Not started']);
+          }) });
+      });
+    } else if (kind === 'completed') {
+      var catC = prog === '*Arts' ? 'Arts' : prog === '*Sports' ? 'Sports' : '';
+      out.title = 'Completed students' + (catC ? ' - All ' + catC : prog ? ' - ' + prog : '');
+      var pick = ens.filter(function (a) { return !prog || (catC ? a.category === catC : a.program === prog); });
+      var fin = pick.filter(entryDone);
+      out.sections.push({ h: 'Summary', cols: ['Entries', 'Completed', 'Pending', 'Children completed'],
+        rows: [[pick.length, fin.length, pick.length - fin.length, Object.keys(fin.reduce(function (o, a) { o[a.chest] = 1; return o; }, {})).length]] });
+      var byC = {};
+      fin.forEach(function (a) { (byC[a.program] = byC[a.program] || []).push(a); });
+      AB.allPrograms().forEach(function (pn) {
+        var en = byC[pn]; if (!en) return;
+        en.sort(function (a, b) { return AB.SECTIONS.indexOf(AB.sectionOf(a)) - AB.SECTIONS.indexOf(AB.sectionOf(b)) || AB.ALL_GROUPS.indexOf(AB.compGroup(a)) - AB.ALL_GROUPS.indexOf(AB.compGroup(b)) || Number(a.chest) - Number(b.chest); });
+        var of = pick.filter(function (a) { return a.program === pn; }).length;
+        out.sections.push({ h: pn + ' · ' + en[0].category + ' (' + en.length + ' of ' + of + ' completed)', remarks: true,
+          cols: ['#', 'Chest', 'Name', 'Section', 'Class', 'Group', 'Marked by', 'Time'],
+          rows: en.map(function (a, i) {
+            var sc = AB.sectionOf(a), own = a.done === 'Completed';
+            return [i + 1, a.chest, a.name, sc, a.cls, sc === 'Rawdha' ? '' : shortGroup(a.group), own ? (a.doneBy || '') : 'Whole program completed', own ? hm(a.doneAt) : ''];
           }) });
       });
     } else if (kind === 'attendance') {
@@ -1126,7 +1262,7 @@
             AB.SCREENING.map(function (st) {
               var n = (D.assignments || []).filter(function (a) { return a.category === 'Arts' && a.screening === st && (!sec || AB.sectionOf(a) === sec); }).length;
               return '<option value="' + esc(st) + '">' + esc(st) + ' only (' + n + ')</option>'; }).join('') + '</select>'
-          : r[0] !== 'programwise' ? '' : '<select id="dlProg" style="flex-basis:100%;margin:2px 0 4px"><option value="">All programs (Arts + Sports)</option>' +
+          : r[0] !== 'programwise' && r[0] !== 'completed' ? '' : '<select id="dlProg-' + r[0] + '" style="flex-basis:100%;margin:2px 0 4px"><option value="">All programs (Arts + Sports)</option>' +
           '<option value="*Arts">All Arts</option><option value="*Sports">All Sports</option>' + grp('Arts') + grp('Sports') + '</select>';
         return '<div class="place" style="border-top:1px solid var(--line);border-radius:0;padding:10px 2px;gap:8px;flex-wrap:wrap"><div class="nm" style="min-width:180px"><b>' + r[1] + '</b><span>' + r[2] + '</span></div>' + pick +
           '<button class="btn sm" data-rep="' + r[0] + '" data-fmt="pdf">PDF</button><button class="btn sm ghost" data-rep="' + r[0] + '" data-fmt="csv">Excel</button></div>';
@@ -1135,7 +1271,7 @@
     m.onclick = function (e) {
       if (e.target === m || e.target.closest('[data-close]')) { m.remove(); return; }
       var b = e.target.closest('[data-rep]'); if (!b) return;
-      var opt = b.dataset.rep === 'programwise' ? ($('#dlProg', m) || {}).value || '' : b.dataset.rep === 'screening' ? ($('#dlScr', m) || {}).value || '' : '';
+      var opt = b.dataset.rep === 'programwise' || b.dataset.rep === 'completed' ? ($('#dlProg-' + b.dataset.rep, m) || {}).value || '' : b.dataset.rep === 'screening' ? ($('#dlScr', m) || {}).value || '' : '';
       var rep = buildReport(b.dataset.rep, sec, opt);
       if (!rep.sections.some(function (x) { return x.rows.length && x.h !== 'Summary'; })) { toast('Nothing to download yet.', true); return; }
       if (b.dataset.fmt === 'csv') downloadCSV(rep, sec); else { m.remove(); printReport(rep, sec); }
@@ -2093,6 +2229,6 @@
     toast('Exported ' + tab + ' (' + (rows || []).length + ' rows)');
   }
 
-  var VIEWS = { stage: viewStage, draw: viewDraw, home: viewHome, register: viewRegister, scoreboard: viewScoreboard, teacher: viewTeacher, volunteer: viewVolunteer, judge: viewJudge, admin: viewAdmin };
+  var VIEWS = { stage: viewStage, draw: viewDraw, parent: viewParent, home: viewHome, register: viewRegister, scoreboard: viewScoreboard, teacher: viewTeacher, volunteer: viewVolunteer, judge: viewJudge, admin: viewAdmin };
   route();
 })();

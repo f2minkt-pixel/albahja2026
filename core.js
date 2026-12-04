@@ -128,7 +128,8 @@ var AB = (function () {
     Judge_Codes: [['program', 'Program Name'], ['code', 'Judge Code'], ['updated', 'Updated']],
     Custom_Programs: [['program', 'Program Name'], ['category', 'Category'], ['by', 'Added By'], ['ts', 'Added']],
     Walk_Ins: [['id', 'Entry ID'], ['count', 'People'], ['note', 'Note'], ['inAt', 'Arrived'], ['inBy', 'Added By'],
-      ['outAt', 'Left'], ['outBy', 'Left Marked By']]
+      ['outAt', 'Left'], ['outBy', 'Left Marked By']],
+    Parents: [['id', 'Entry ID'], ['name', 'Parent Name'], ['phone', 'Phone'], ['session', 'Session'], ['ts', 'Time']]
   };
 
   /** Each program has its own 6-digit judge code. Missing codes are created automatically. */
@@ -395,6 +396,7 @@ var AB = (function () {
     out.registrations = db.load('Registrations');
     out.programStatus = db.load('Program_Status');
     out.walkIns = db.load('Walk_Ins');
+    out.parents = db.load('Parents');
     if (s.role === 'admin') {
       out.scores = db.load('Scores');
       out.staffLogs = db.load('Staff_Logs');
@@ -727,7 +729,29 @@ var AB = (function () {
     var programs = programList(assigns, scores, statusRows).map(function (p) { delete p.by; return p; });
     return { ok: true, results: res, programs: programs, customPrograms: customList(), settings: publicSettings() };
   }
-  function publicSettings() { return { regOpen: regOpen(), names: NAMES_ROWS, minutes: SETTINGS }; }
+  function publicSettings() { return { regOpen: regOpen(), names: NAMES_ROWS, minutes: SETTINGS, parentsOpen: parentsOpen(), parentSession: SETTINGS.parentSession || '' }; }
+  function parentsOpen() { return SETTINGS.parentsOpen !== 'no'; }
+
+  /** Public (home screen): a parent adds their name for the lucky draw, tagged with the current session name. */
+  function parentName(db, env, p) {
+    if (!parentsOpen()) fail('Parent names are closed right now.');
+    var name = clean(p.name, 60);
+    if (name.split(' ').filter(function (w) { return w.length > 0; }).length < 2) fail('Please type your full name (at least two names).');
+    var sess = SETTINGS.parentSession || '';
+    var rows = db.load('Parents'), low = name.toLowerCase();
+    if (rows.some(function (r) { return String(r.name).replace(/\s+/g, ' ').trim().toLowerCase() === low; })) fail('"' + name + '" is already in the lucky draw.');
+    var row = { id: 'P' + String(env.uuid()).replace(/-/g, '').slice(0, 8).toUpperCase(), name: name, phone: '', session: sess, ts: env.now() };
+    db.append('Parents', [row]);
+    return { ok: true, parent: { name: row.name, session: sess }, count: rows.length + 1 };
+  }
+  /** Teacher/admin: the parent names list (polled by the lucky draw for live updates). */
+  function parents(db, env, s, p) { return { ok: true, parents: db.load('Parents'), settings: publicSettings() }; }
+  function parentDelete(db, env, s, p) {
+    var rows = db.load('Parents'), keep = rows.filter(function (r) { return !same(r.id, p.id); });
+    if (keep.length === rows.length) fail('Name not found.');
+    db.save('Parents', keep);
+    return { ok: true, parents: keep };
+  }
   var NAMES_ROWS = [];
 
   /** Call a child to the stage (shown on the Stage screen and Check In). p.clear = chest to remove, or 'all'. Keeps the last 6 calls. */
@@ -753,7 +777,9 @@ var AB = (function () {
   /** Admin: change a setting (registration open/closed, minutes per child for a program). */
   function setSetting(db, env, s, p) {
     var key = String(p.key || ''), val = String(p.value == null ? '' : p.value);
-    if (key === 'regOpen') val = val === 'yes' ? 'yes' : 'no';
+    if (s.role !== 'admin' && key !== 'parentSession' && key !== 'parentsOpen') fail('Only admin can change this setting.');
+    if (key === 'regOpen' || key === 'parentsOpen') val = val === 'yes' ? 'yes' : 'no';
+    else if (key === 'parentSession') val = clean(val, 40);
     else if (key.indexOf('min:') === 0) {
       if (allPrograms().indexOf(key.slice(4)) < 0) fail('Unknown program.');
       var n = Number(val); if (!(n > 0 && n <= 120)) fail('Minutes must be from 0.5 to 120.'); val = String(n);
@@ -914,7 +940,7 @@ var AB = (function () {
     return { ok: true, results: results, done: results.filter(function (x) { return x.ok; }).length };
   }
 
-  var WRITES = { register: 1, login: 1, screen: 1, checkin: 1, note: 1, score: 1, updateReg: 1, deleteReg: 1, deleteScore: 1, setStatus: 1, cleanupRawdha: 1, setGuests: 1, screenMany: 1, setJudgeCode: 1, walkIn: 1, walkOut: 1, walkDelete: 1, markDone: 1, setSetting: 1, renameProgram: 1, resetEvent: 1, aiApply: 1, setAttending: 1, callNext: 1 };
+  var WRITES = { register: 1, login: 1, screen: 1, checkin: 1, note: 1, score: 1, updateReg: 1, deleteReg: 1, deleteScore: 1, setStatus: 1, cleanupRawdha: 1, setGuests: 1, screenMany: 1, setJudgeCode: 1, walkIn: 1, walkOut: 1, walkDelete: 1, markDone: 1, setSetting: 1, renameProgram: 1, resetEvent: 1, aiApply: 1, setAttending: 1, callNext: 1, parentName: 1, parentDelete: 1 };
   var ROLES = {
     data: ['admin', 'teacher', 'volunteer', 'judge'],
     screen: ['admin', 'teacher'], screenMany: ['admin', 'teacher'],
@@ -923,10 +949,10 @@ var AB = (function () {
     score: ['admin', 'judge', 'teacher'],
     updateReg: ['admin', 'teacher'], deleteReg: ['admin'], deleteScore: ['admin'],
     setStatus: ['admin', 'judge', 'teacher'], cleanupRawdha: ['admin'], setGuests: ['admin', 'volunteer'], setJudgeCode: ['admin'],
-    markDone: ['admin', 'teacher', 'judge'], setSetting: ['admin'], renameProgram: ['admin'], resetEvent: ['admin'], aiPlan: ['admin'], aiApply: ['admin'], setAttending: ['admin', 'volunteer'], callNext: ['admin', 'teacher', 'judge', 'volunteer'],
+    markDone: ['admin', 'teacher', 'judge'], setSetting: ['admin', 'teacher'], parents: ['admin', 'teacher'], parentDelete: ['admin', 'teacher'], renameProgram: ['admin'], resetEvent: ['admin'], aiPlan: ['admin'], aiApply: ['admin'], setAttending: ['admin', 'volunteer'], callNext: ['admin', 'teacher', 'judge', 'volunteer'],
     walkIn: ['admin', 'volunteer'], walkOut: ['admin', 'volunteer'], walkDelete: ['admin', 'volunteer']
   };
-  var FNS = { data: data, screen: screen, screenMany: screenMany, setJudgeCode: setJudgeCode, checkin: checkin, note: note, score: score, updateReg: updateReg, deleteReg: deleteReg, deleteScore: deleteScore, setStatus: setStatus, cleanupRawdha: cleanupRawdha, setGuests: setGuests, walkIn: walkIn, walkOut: walkOut, walkDelete: walkDelete, markDone: markDone, setSetting: setSetting, renameProgram: renameProgram, resetEvent: resetEvent, aiPlan: aiPlan, aiApply: aiApply, setAttending: setAttending, callNext: callNext };
+  var FNS = { data: data, screen: screen, screenMany: screenMany, setJudgeCode: setJudgeCode, checkin: checkin, note: note, score: score, updateReg: updateReg, deleteReg: deleteReg, deleteScore: deleteScore, setStatus: setStatus, cleanupRawdha: cleanupRawdha, setGuests: setGuests, walkIn: walkIn, walkOut: walkOut, walkDelete: walkDelete, markDone: markDone, setSetting: setSetting, renameProgram: renameProgram, resetEvent: resetEvent, aiPlan: aiPlan, aiApply: aiApply, setAttending: setAttending, callNext: callNext, parents: parents, parentDelete: parentDelete };
 
   function handle(db, env, action, p) {
     p = p || {};
@@ -936,6 +962,7 @@ var AB = (function () {
         setCustom(db.load('Custom_Programs'));
         setSettings(db.load('Settings'));
         if (action === 'register') return register(db, env, p);
+        if (action === 'parentName') return parentName(db, env, p);
         if (action === 'login') return login(db, env, p);
         if (action === 'scoreboard') return scoreboard(db);
         if (action === 'programs') return { ok: true, customPrograms: customList(), settings: publicSettings() };
