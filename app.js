@@ -745,20 +745,46 @@
       return (!T.gender || AB.sectionOf(a) === T.gender) && (!T.group || a.group === T.group);
     });
     if (!T.program) {
-      var by = {}; en.forEach(function (a) { var b = by[a.program] = by[a.program] || { r: 0, n: 0 }; if (notReady(a)) b.n++; else b.r++; });
-      en.forEach(function (a) { if (entryDone(a)) by[a.program].d = (by[a.program].d || 0) + 1; });
-      var isDone = function (p) { return by[p].d === by[p].r + by[p].n; };
+      var by = {}, openP = {};
+      $$('#tList details[open]').forEach(function (d) { openP[d.dataset.pend] = 1; });
+      en.forEach(function (a) { (by[a.program] = by[a.program] || []).push(a); });
       var names = AB.allPrograms().filter(function (p) { return by[p]; });
-      var table = function (title, list) {
-        if (!list.length) return '';
-        list = list.filter(function (p) { return !isDone(p); }).concat(list.filter(isDone));
-        return '<h3 style="margin:14px 0 8px">' + title + '</h3><div class="tablewrap"><table><thead><tr><th>Program</th><th class="num">Ready</th><th class="num">Not ready</th><th class="num">Done</th><th></th></tr></thead><tbody>' + list.map(function (p) {
-          var d = isDone(p);
-          return '<tr' + (d ? ' style="opacity:.6"' : '') + '><td><b>' + esc(p) + '</b>' + (d ? ' <span class="pill st-3">✓ Completed</span>' : '') + '</td><td class="num" style="color:var(--ok);font-weight:700">' + by[p].r + '</td><td class="num" style="color:#B35C00;font-weight:700">' + by[p].n + '</td>' +
-            '<td class="num">' + (by[p].d || 0) + '</td><td><button class="btn sm ghost" data-rollprog="' + esc(p) + '">Open ›</button></td></tr>';
-        }).join('') + '</tbody></table></div>';
+      var stat = function (p) {
+        var list = by[p], dn = list.filter(entryDone).length;
+        if (dn === list.length) return 'Completed';
+        var going = dn > 0 || list.some(function (a) { var st = statusOf(p, AB.sectionOf(a), AB.compGroup(a)); return st && (st.status === 'Happening' || st.status === 'Completed'); });
+        return going ? 'Happening' : 'Not started';
       };
-      $('#tList').innerHTML = names.length ? table('🎨 Arts', names.filter(function (p) { return AB.categoryOf(p) !== 'Sports'; })) + table('⚽ Sports', names.filter(function (p) { return AB.categoryOf(p) === 'Sports'; })) : '<div class="empty">No entries.</div>';
+      var STC = { 'Completed': 'background:#DFF3E4;color:#1E7B3A', 'Happening': 'background:#FFF1D6;color:#8A5A00', 'Not started': 'background:#EEF0F2;color:#444' };
+      var chip = function (a) {
+        var nr = notReady(a);
+        return '<button type="button" data-student="' + esc(a.chest) + '" title="' + esc(nr || 'Ready') + '" style="border:0;cursor:pointer;margin:3px;padding:4px 9px;border-radius:999px;font-size:12.5px;' +
+          (nr ? 'background:#FFF4E5;color:#8A4B00' : 'background:#E6F4EA;color:#1E7B3A') + '"><b>' + esc(a.chest) + '</b> ' + esc(a.name) + (nr ? '' : ' 🎯') + '</button>';
+      };
+      var card = function (p) {
+        var list = by[p], done = list.filter(entryDone), pend = list.filter(function (a) { return !entryDone(a); }), st = stat(p), pct = Math.round(done.length * 100 / list.length);
+        var secs = AB.SECTIONS.map(function (sec) {
+          var l = pend.filter(function (a) { return AB.sectionOf(a) === sec; }).sort(function (x, y) { return (notReady(x) ? 1 : 0) - (notReady(y) ? 1 : 0) || Number(x.chest) - Number(y.chest); });
+          return l.length ? '<div style="margin-top:8px"><div class="small" style="font-weight:700;margin-bottom:2px">' + (sec === 'Boys' ? '👦 Boys' : sec === 'Girls' ? '👧 Girls' : '🧒 Rawdha') + ' — ' + l.length + ' pending</div>' + l.map(chip).join('') + '</div>' : '';
+        }).join('');
+        var cnt = function (sec) { return pend.filter(function (a) { return AB.sectionOf(a) === sec; }).length; };
+        var summ = AB.SECTIONS.filter(cnt).map(function (sec) { return sec + ' ' + cnt(sec); }).join(' · ');
+        return '<div class="card" style="padding:14px 16px;margin-bottom:10px' + (st === 'Completed' ? ';opacity:.7' : '') + '">' +
+          '<div class="row" style="gap:10px;align-items:flex-start"><div class="grow"><b style="font-size:16px">' + esc(p) + '</b>' +
+          '<div style="margin-top:4px"><span class="pill" style="font-weight:700;' + STC[st] + '">' + (st === 'Completed' ? '✓ ' : st === 'Happening' ? '▶ ' : '') + st + '</span></div></div>' +
+          '<button class="btn sm ghost" data-rollprog="' + esc(p) + '">Open ›</button></div>' +
+          '<div style="margin:10px 0 4px;height:8px;border-radius:6px;background:#EEF0F2;overflow:hidden"><div style="height:100%;width:' + pct + '%;background:var(--ok)"></div></div>' +
+          '<div class="small"><b style="color:var(--ok)">✓ ' + done.length + ' completed</b> · <b style="color:#B35C00">' + pend.length + ' pending</b> · ' + list.length + ' total</div>' +
+          (pend.length ? '<details data-pend="' + esc(p) + '" style="margin-top:6px"' + (openP[p] ? ' open' : '') + '><summary class="small" style="cursor:pointer;font-weight:700">Show pending students (' + summ + ')</summary>' + secs +
+            '<div class="small muted" style="margin-top:6px">🎯 green = checked in &amp; ready · orange = not ready yet</div></details>' : '') + '</div>';
+      };
+      var block = function (title, list) {
+        if (!list.length) return '';
+        var order = { 'Happening': 0, 'Not started': 1, 'Completed': 2 };
+        list = list.slice().sort(function (x, y) { return order[stat(x)] - order[stat(y)]; });
+        return '<h3 style="margin:14px 0 8px">' + title + '</h3>' + list.map(card).join('');
+      };
+      $('#tList').innerHTML = names.length ? block('🎨 Arts', names.filter(function (p) { return AB.categoryOf(p) !== 'Sports'; })) + block('⚽ Sports', names.filter(function (p) { return AB.categoryOf(p) === 'Sports'; })) : '<div class="empty">No entries.</div>';
       return;
     }
     en = en.filter(function (a) { return a.program === T.program; }).sort(function (x, y) {
@@ -1313,7 +1339,7 @@
       (cat === 'Sports' ? '<span></span>' : '<label class="pick' + (J.selectedOnly ? ' on' : '') + '" style="min-height:46px"><input type="checkbox" id="jSel"' + (J.selectedOnly ? ' checked' : '') + '>Selected for program only</label>') + '</div>' +
       (AB.isTeam(program) ? '<div class="notice info" style="margin:0 0 12px">Team program: put each chest number in a team, type the team\'s score below and press <b>Apply</b> — every member gets the same score. You can still change any single score by hand.</div><div id="jTeams"></div>' : '') +
       '<div id="jCi"></div><div class="list" id="jList"><div class="loading"><span class="spin dark"></span></div></div>' +
-      '<div class="savebar"><span class="grow" id="jSum"></span><button class="btn ' + (J.marks ? 'ghost' : 'gold') + '" id="jMarks">' + (J.marks ? 'Hide marks' : '✏️ Add marks') + '</button>' + (J.marks ? '<button class="btn gold" id="jSave">Submit scores</button>' : '') + '</div>';
+      '<div class="savebar"><span class="grow" id="jSum"></span><button class="btn ' + (J.marks ? '' : 'gold') + '" id="jMarks"' + (J.marks ? ' style="background:#fff;color:#1d4d2c;border:0"' : '') + '>' + (J.marks ? 'Hide marks' : '✏️ Add marks') + '</button></div>';
     view.onclick = function (e) {
       var g = e.target.closest('[data-g]'); if (g && !g.disabled) { J.gender = g.dataset.g; viewJudge(); return; }
       var st = e.target.closest('[data-done]'); if (st) { setProgramStatus(st, s, J.program, J.gender, st.dataset.done, st.dataset.to); return; }
@@ -1330,7 +1356,8 @@
     view.oninput = function (e) { if (e.target.dataset.score != null || e.target.dataset.remarks != null) { J.dirty = true; paintJudgeSum(); } };
     var baseChange = view.onchange;
     view.onchange = function (e) {
-      if (e.target.dataset.team != null) { J.teams[e.target.dataset.team] = e.target.value; J.dirty = true; paintTeamBar(); paintJudgeSum(); return; }
+      if (e.target.dataset.team != null) { J.teams[e.target.dataset.team] = e.target.value; paintTeamBar(); var ts = $('[data-score="' + e.target.dataset.team + '"]'); if (ts && ts.value !== '') autoSave([e.target.dataset.team], s); return; }
+      if (e.target.dataset.score != null || e.target.dataset.remarks != null) { autoSave([e.target.dataset.score || e.target.dataset.remarks], s); return; }
       baseChange(e);
     };
     var baseClick = view.onclick;
@@ -1340,8 +1367,10 @@
         var tl = ap.dataset.applyteam, inp = $('[data-teamscore="' + tl + '"]'), v = inp && inp.value;
         if (v === '' || isNaN(Number(v)) || Number(v) < 0 || Number(v) > 100) { toast('Enter a team score from 0 to 100.', true); if (inp) inp.focus(); return; }
         var n = 0;
-        $$('[data-score]').forEach(function (x) { if (J.teams[x.dataset.score] === tl) { x.value = v; n++; } });
-        J.dirty = true; paintJudgeSum(); toast('Team ' + tl + ': ' + v + ' given to ' + n + ' player' + (n === 1 ? '' : 's') + ' — press Submit scores to save');
+        var team = [];
+        $$('[data-score]').forEach(function (x) { if (J.teams[x.dataset.score] === tl) { x.value = v; n++; team.push(x.dataset.score); } });
+        if (team.length) autoSave(team, s);
+        toast('Team ' + tl + ': ' + v + ' given to ' + n + ' player' + (n === 1 ? '' : 's'));
         return;
       }
       baseClick(e);
@@ -1382,7 +1411,7 @@
         '<div>' + (a.name ? '<div style="font-weight:700;margin-bottom:4px">' + esc(a.name) + '</div>' : '') + '<div class="row" style="gap:6px">' + ci(a.chest, a.checkin) + attPill(a) +
           (team ? '<select class="pill-sel" data-team="' + esc(a.chest) + '" aria-label="Team for chest ' + esc(a.chest) + '" style="background-color:#E3F1FF;color:#1F5FAE">' +
             '<option value="">No team</option>' + TEAM_LETTERS.map(function (t) { return '<option value="' + t + '"' + (J.teams[a.chest] === t ? ' selected' : '') + '>Team ' + t + '</option>'; }).join('') + '</select>' : '') +
-          '</div>' + (m ? '<div class="small" style="margin-top:4px;color:var(--ok)">saved ' + esc(m.score) + (m.team ? ' · Team ' + esc(m.team) : '') + '</div>' : '') +
+          '</div>' + (m ? '<div class="small jsaved" style="margin-top:4px;color:var(--ok)">✓ saved ' + esc(m.score) + (m.team ? ' · Team ' + esc(m.team) : '') + '</div>' : '') +
           '<div style="margin-top:6px">' + entryDoneBtn(a) + '</div></div>' +
         (J.marks ? '<input class="in score" data-score="' + esc(a.chest) + '" type="number" inputmode="decimal" min="0" max="100" step="0.5" placeholder="/100" value="' + (m ? esc(m.score) : '') + '" aria-label="Score for chest ' + esc(a.chest) + '">' +
         '<input class="in rm" data-remarks="' + esc(a.chest) + '" placeholder="Remarks (optional)" value="' + (m ? esc(m.remarks) : '') + '" maxlength="200">' : '') + '</div>';
@@ -1509,6 +1538,33 @@
       });
     });
   }
+  /** Marks save by themselves as soon as a score or remark is entered (no Submit button). */
+  function autoSave(chests, s) {
+    var entries = [];
+    for (var i = 0; i < chests.length; i++) {
+      var c = chests[i], inp = $('[data-score="' + c + '"]'); if (!inp || inp.value === '') continue;
+      var v = Number(inp.value);
+      if (isNaN(v) || v < 0 || v > 100) { inp.classList.add('err'); toast('Chest ' + c + ': score must be 0 to 100.', true); inp.focus(); return; }
+      inp.classList.remove('err');
+      var rm = $('[data-remarks="' + c + '"]');
+      entries.push({ chest: c, score: v, remarks: rm ? rm.value : '', team: J.teams[c] || '' });
+    }
+    if (!entries.length) return;
+    J.saving = (J.saving || 0) + 1; paintJudgeSum();
+    api('score', { token: s.token, program: J.program, entries: entries }).then(function (r) {
+      J.saving--;
+      if (!r.ok) { toast(r.error, true); if (r.auth) { setSession(s.role, null); route(); } paintJudgeSum(); return; }
+      var me = sessFor('judge').name;
+      entries.forEach(function (e) {
+        D.scores = (D.scores || []).filter(function (x) { return !(x.program === J.program && String(x.chest) === String(e.chest) && x.judge === me); })
+          .concat([{ program: J.program, chest: e.chest, judge: me, score: e.score, remarks: e.remarks, team: e.team }]);
+        var row = $('[data-score="' + e.chest + '"]'); row = row && row.closest('.jrow');
+        if (row) { row.classList.add('saved'); var tag = $('.jsaved', row); if (!tag) { tag = document.createElement('div'); tag.className = 'small jsaved'; tag.style.cssText = 'margin-top:4px;color:var(--ok)'; var info = row.children[1]; info.insertBefore(tag, info.children[info.children.length - 1]); } tag.textContent = '✓ saved ' + e.score + (e.team ? ' · Team ' + e.team : ''); }
+      });
+      J.dirty = $$('[data-score]').some(function (x) { var m = myScore(x.dataset.score); return x.value !== '' && x.value !== (m ? String(m.score) : ''); });
+      paintJudgeSum();
+    });
+  }
   function paintJudgeSum() {
     var inputs = $$('[data-score]'), filled = inputs.filter(function (i) { return i.value !== ''; }).length;
     var el = $('#jSum');
@@ -1516,7 +1572,7 @@
       var rd = judgeEntries().filter(function (a) { return !notReady(a); }), dn = rd.filter(entryDone).length;
       if (el) el.innerHTML = '<b>' + rd.length + '</b> ready · <b>' + dn + '</b> completed · <b>' + (rd.length - dn) + '</b> pending';
       return;
-    } if (el) el.innerHTML = '<b>' + inputs.length + '</b> participants · <b>' + filled + '</b> scored' + (J.dirty ? ' · <span style="color:var(--gold)">unsaved changes</span>' : '');
+    } if (el) el.innerHTML = '<b>' + inputs.length + '</b> participants · <b>' + filled + '</b> scored · ' + (J.saving ? '<span style="color:var(--gold)">saving…</span>' : J.dirty ? '<span style="color:var(--gold)">type a mark and press Enter / tap outside to save</span>' : '<span style="color:#9be3ad">✓ all marks saved</span>');
   }
   function saveScores(s) {
     var entries = [], bad = null;
