@@ -1137,7 +1137,7 @@
       fld('Volunteer name', 'name', 'autocomplete="name" required') + fld('Phone number', 'phone', 'type="tel" inputmode="tel" required') +
       fld('Check-in code', 'code', 'type="password" inputmode="numeric" autocomplete="off" required'), 'Open check-in desk');
     view.innerHTML = head('Check-in desk', 'Check In', 'Search by chest number, name or phone. You can mark attendance and add notes — registration details stay locked.', s) +
-      '<div id="callBox"></div><div class="stats" id="vStats"></div>' + secSeg(V.sec, 'vSec') + '<div class="bigsearch" style="margin-bottom:12px"><input class="in" id="vq" type="search" inputmode="search" placeholder="Chest no., name or phone" value="' + esc(V.q) + '" autocomplete="off"></div>' +
+      '<div class="stats" id="vStats"></div>' + secSeg(V.sec, 'vSec') + '<div class="bigsearch" style="margin-bottom:12px"><input class="in" id="vq" type="search" inputmode="search" placeholder="Chest no., name or phone" value="' + esc(V.q) + '" autocomplete="off"></div>' +
       '<div class="row" style="margin-bottom:14px"><div class="seg" id="vShow">' + [['', 'All'], [AB.PRESENT, 'Present'], [AB.ABSENT, 'Not Present'], [AB.CHECKED_OUT, 'Checked out'], ['walk', 'Not registered']].map(function (x) {
         return '<button data-show="' + x[0] + '" class="' + (V.show === x[0] ? 'on' : '') + '">' + x[1] + '</button>';
       }).join('') + '</div><span class="count grow" id="vCount" style="margin:0;text-align:right"></span></div>' +
@@ -1484,7 +1484,7 @@
           (team ? '<select class="pill-sel" data-team="' + esc(a.chest) + '" aria-label="Team for chest ' + esc(a.chest) + '" style="background-color:#E3F1FF;color:#1F5FAE">' +
             '<option value="">No team</option>' + TEAM_LETTERS.map(function (t) { return '<option value="' + t + '"' + (J.teams[a.chest] === t ? ' selected' : '') + '>Team ' + t + '</option>'; }).join('') + '</select>' : '') +
           '</div>' + (m ? '<div class="small jsaved" style="margin-top:4px;color:var(--ok)">✓ saved ' + esc(m.score) + (m.team ? ' · Team ' + esc(m.team) : '') + '</div>' : '') +
-          '<div class="row" style="margin-top:6px;gap:6px">' + entryDoneBtn(a) + (entryDone(a) ? '' : '<button type="button" class="btn sm" style="background:#FFF1D6;color:#8A5A00;border:0" data-call="' + esc(a.chest) + '">📣 Call</button>') + '</div></div>' +
+          '<div class="row" style="margin-top:6px;gap:6px">' + entryDoneBtn(a) + '</div></div>' +
         (J.marks ? '<input class="in score" data-score="' + esc(a.chest) + '" type="number" inputmode="decimal" min="0" max="100" step="0.5" placeholder="/100" value="' + (m ? esc(m.score) : '') + '" aria-label="Score for chest ' + esc(a.chest) + '">' +
         '<input class="in rm" data-remarks="' + esc(a.chest) + '" placeholder="Remarks (optional)" value="' + (m ? esc(m.remarks) : '') + '" maxlength="200">' : '') + '</div>';
     }).join('') + jRest(rest) : rest.length ? '<div class="empty">Nobody is checked in and confirmed for ' + esc(J.program) + ' yet.</div>' + jRest(rest) : '<div class="empty">No participants for ' + esc(J.program) + ' · ' + esc(J.gender) + (J.group ? ' · ' + esc(J.group) : '') + (J.selectedOnly ? ' (selected only)' : '') + '.</div>';
