@@ -730,6 +730,26 @@ var AB = (function () {
   function publicSettings() { return { regOpen: regOpen(), names: NAMES_ROWS, minutes: SETTINGS }; }
   var NAMES_ROWS = [];
 
+  /** Call a child to the stage (shown on the Stage screen and Check In). p.clear = chest to remove, or 'all'. Keeps the last 6 calls. */
+  function callNext(db, env, s, p) {
+    var rows = db.load('Settings'), cur = [];
+    rows.forEach(function (r) { if (r.key === 'call') { try { cur = JSON.parse(r.value) || []; } catch (e) { cur = []; } } });
+    if (p.clear != null && p.clear !== '') {
+      cur = String(p.clear) === 'all' ? [] : cur.filter(function (c) { return !same(c.chest, p.clear); });
+    } else {
+      var a = db.load('Program_Assignments').filter(function (x) { return same(x.chest, p.chest) && x.program === p.program; })[0];
+      if (!a) fail('Chest ' + p.chest + ' is not in ' + p.program + '.');
+      cur = cur.filter(function (c) { return !same(c.chest, a.chest); });
+      cur.unshift({ chest: String(a.chest), name: a.name, program: a.program, section: sectionOf(a), group: compGroup(a), by: s.name, ts: env.now() });
+      cur = cur.slice(0, 6);
+    }
+    var val = JSON.stringify(cur), hit = false;
+    rows.forEach(function (r) { if (r.key === 'call') { r.value = val; r.by = s.name; r.ts = env.now(); hit = true; } });
+    if (!hit) rows.push({ key: 'call', value: val, by: s.name, ts: env.now() });
+    db.save('Settings', rows); setSettings(rows);
+    return { ok: true, calls: cur };
+  }
+
   /** Admin: change a setting (registration open/closed, minutes per child for a program). */
   function setSetting(db, env, s, p) {
     var key = String(p.key || ''), val = String(p.value == null ? '' : p.value);
@@ -894,7 +914,7 @@ var AB = (function () {
     return { ok: true, results: results, done: results.filter(function (x) { return x.ok; }).length };
   }
 
-  var WRITES = { register: 1, login: 1, screen: 1, checkin: 1, note: 1, score: 1, updateReg: 1, deleteReg: 1, deleteScore: 1, setStatus: 1, cleanupRawdha: 1, setGuests: 1, screenMany: 1, setJudgeCode: 1, walkIn: 1, walkOut: 1, walkDelete: 1, markDone: 1, setSetting: 1, renameProgram: 1, resetEvent: 1, aiApply: 1, setAttending: 1 };
+  var WRITES = { register: 1, login: 1, screen: 1, checkin: 1, note: 1, score: 1, updateReg: 1, deleteReg: 1, deleteScore: 1, setStatus: 1, cleanupRawdha: 1, setGuests: 1, screenMany: 1, setJudgeCode: 1, walkIn: 1, walkOut: 1, walkDelete: 1, markDone: 1, setSetting: 1, renameProgram: 1, resetEvent: 1, aiApply: 1, setAttending: 1, callNext: 1 };
   var ROLES = {
     data: ['admin', 'teacher', 'volunteer', 'judge'],
     screen: ['admin', 'teacher'], screenMany: ['admin', 'teacher'],
@@ -903,10 +923,10 @@ var AB = (function () {
     score: ['admin', 'judge', 'teacher'],
     updateReg: ['admin', 'teacher'], deleteReg: ['admin'], deleteScore: ['admin'],
     setStatus: ['admin', 'judge', 'teacher'], cleanupRawdha: ['admin'], setGuests: ['admin', 'volunteer'], setJudgeCode: ['admin'],
-    markDone: ['admin', 'teacher', 'judge'], setSetting: ['admin'], renameProgram: ['admin'], resetEvent: ['admin'], aiPlan: ['admin'], aiApply: ['admin'], setAttending: ['admin', 'volunteer'],
+    markDone: ['admin', 'teacher', 'judge'], setSetting: ['admin'], renameProgram: ['admin'], resetEvent: ['admin'], aiPlan: ['admin'], aiApply: ['admin'], setAttending: ['admin', 'volunteer'], callNext: ['admin', 'teacher', 'judge', 'volunteer'],
     walkIn: ['admin', 'volunteer'], walkOut: ['admin', 'volunteer'], walkDelete: ['admin', 'volunteer']
   };
-  var FNS = { data: data, screen: screen, screenMany: screenMany, setJudgeCode: setJudgeCode, checkin: checkin, note: note, score: score, updateReg: updateReg, deleteReg: deleteReg, deleteScore: deleteScore, setStatus: setStatus, cleanupRawdha: cleanupRawdha, setGuests: setGuests, walkIn: walkIn, walkOut: walkOut, walkDelete: walkDelete, markDone: markDone, setSetting: setSetting, renameProgram: renameProgram, resetEvent: resetEvent, aiPlan: aiPlan, aiApply: aiApply, setAttending: setAttending };
+  var FNS = { data: data, screen: screen, screenMany: screenMany, setJudgeCode: setJudgeCode, checkin: checkin, note: note, score: score, updateReg: updateReg, deleteReg: deleteReg, deleteScore: deleteScore, setStatus: setStatus, cleanupRawdha: cleanupRawdha, setGuests: setGuests, walkIn: walkIn, walkOut: walkOut, walkDelete: walkDelete, markDone: markDone, setSetting: setSetting, renameProgram: renameProgram, resetEvent: resetEvent, aiPlan: aiPlan, aiApply: aiApply, setAttending: setAttending, callNext: callNext };
 
   function handle(db, env, action, p) {
     p = p || {};

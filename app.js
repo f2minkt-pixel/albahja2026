@@ -33,8 +33,11 @@
     AB.setSettings(Object.keys(st.minutes || {}).map(function (k) { return { key: k, value: st.minutes[k] }; }));
   }
   applySettings(store.get('settings', null));
+  var CALLS = [];
+  function readCalls(st) { try { return JSON.parse((st && st.minutes && st.minutes.call) || '[]') || []; } catch (e) { return []; } }
   function takeCustom(r) {
-    if (r && r.settings) { applySettings(r.settings); store.set('settings', r.settings); }
+    if (r && r.settings) { applySettings(r.settings); store.set('settings', r.settings); CALLS = readCalls(r.settings); paintCalls(); }
+    if (r && r.calls) { CALLS = r.calls; paintCalls(); }
     if (r && r.customPrograms) { AB.setCustom(r.customPrograms); store.set('custom', r.customPrograms); }
     return r;
   }
@@ -214,6 +217,66 @@
   // =====================================================================
   // 0. START SCREEN
   // =====================================================================
+  // ---------- Call the next child to the stage ----------
+  function callChild(btn, s, program) {
+    if (btn.disabled) return; btn.disabled = true;
+    api('callNext', { token: s.token, chest: btn.dataset.call, program: program }).then(function (r) {
+      btn.disabled = false;
+      if (!r.ok) { toast(r.error, true); return; }
+      toast('📣 Chest ' + btn.dataset.call + ' called — shown on Stage screen and Check In');
+    });
+  }
+  function callSess() { return sessions.volunteer || sessions.teacher || sessions.admin || sessions.judge || null; }
+  function paintCalls() {
+    var box = $('#callBox');
+    if (box) box.innerHTML = CALLS.length ? '<div class="card" style="padding:12px 14px;margin-bottom:14px;border-left:6px solid #F4C842;background:#FFFBEA">' +
+      '<div class="row" style="margin-bottom:6px"><b class="grow" style="font-size:16px">📣 Called to the stage — please bring them</b><a class="btn sm ghost" href="#stage" target="_blank">Stage screen ↗</a></div>' +
+      CALLS.map(function (c, i) {
+        return '<div class="row" style="gap:10px;padding:8px 0;border-top:1px solid #F1E3B0' + (i ? '' : ';font-size:17px') + '"><span class="chest' + (i ? '' : ' lg') + '">' + esc(c.chest) + '</span><div class="grow"><b>' + esc(c.name) + '</b>' + (i ? '' : ' <span class="pill" style="background:#F4C842;color:#3b2e00">NOW</span>') +
+          '<div class="small muted">' + esc(c.program) + ' · ' + esc(c.section) + ' · ' + esc(shortGroup(c.group)) + ' · ' + esc(String(c.ts || '').slice(11, 16)) + '</div></div>' +
+          '<button class="btn sm gold" data-callclear="' + esc(c.chest) + '">✓ Brought</button></div>';
+      }).join('') + '</div>' : '';
+    var st = $('#stageBox');
+    if (st) {
+      var c = CALLS[0];
+      st.innerHTML = c ? '<div style="font-size:clamp(20px,3vw,34px);letter-spacing:.2em;color:#F4C842;font-weight:800">📣 NOW CALLING</div>' +
+        '<div style="font-size:clamp(90px,18vw,230px);font-weight:900;line-height:1;margin:10px 0;color:#fff;text-shadow:0 6px 30px rgba(0,0,0,.35)">' + esc(c.chest) + '</div>' +
+        '<div style="font-size:clamp(30px,5.5vw,70px);font-weight:800;color:#fff">' + esc(c.name) + '</div>' +
+        '<div style="font-size:clamp(18px,2.6vw,32px);color:#cfe8d6;margin-top:8px">' + esc(c.program) + ' · ' + esc(c.section) + ' · ' + esc(shortGroup(c.group)) + '</div>' +
+        '<div style="font-size:clamp(18px,2.4vw,28px);color:#F4C842;margin-top:18px;font-weight:700">Please come to the stage — get ready!</div>' +
+        (CALLS.length > 1 ? '<div style="margin-top:34px;color:#cfe8d6;font-size:clamp(14px,1.8vw,20px)">Also called: ' + CALLS.slice(1).map(function (x) { return '<b style="color:#fff">' + esc(x.chest) + '</b> ' + esc(x.name); }).join(' &nbsp;·&nbsp; ') + '</div>' : '')
+        : '<div style="font-size:clamp(28px,4vw,52px);color:#fff;font-weight:800">Al Bahja Madrasa Meet \'26</div><div style="color:#cfe8d6;font-size:clamp(18px,2.4vw,28px);margin-top:10px">Waiting for the next call…</div>';
+      var key = c ? c.chest + '|' + c.ts : '';
+      if (key && st.dataset.key && st.dataset.key !== key) { st.animate([{ transform: 'scale(.92)', opacity: .3 }, { transform: 'scale(1)', opacity: 1 }], { duration: 500, easing: 'ease-out' }); }
+      st.dataset.key = key;
+    }
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-callclear]'); if (!b) return;
+    var s = callSess(); if (!s) { toast('Please sign in first.', true); return; }
+    b.disabled = true;
+    api('callNext', { token: s.token, clear: b.dataset.callclear }).then(function (r) { if (!r.ok) { b.disabled = false; toast(r.error, true); return; } toast('Chest ' + b.dataset.callclear + ' brought to the stage'); });
+  });
+  /** Stage screen: big display of the child being called. Public, refreshes every 4 seconds. */
+  function viewStage() {
+    view.innerHTML = '<div id="stageBox" style="min-height:72vh;border-radius:24px;background:radial-gradient(circle at 50% 30%,#2b7a47,#123d24 70%);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:30px"></div>' +
+      '<div class="row noprint" style="justify-content:center;margin-top:10px"><button class="btn sm ghost" id="stFull">⛶ Full screen</button></div>';
+    paintCalls();
+    var pull = function () { api('programs'); };
+    pull(); clearInterval(timer); timer = setInterval(pull, 4000);
+    view.onclick = function (e) { if (e.target.id === 'stFull' && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen(); };
+  }
+  function confetti() {
+    var colors = ['#F4C842', '#2b7a47', '#E5484D', '#3E63DD', '#ffffff', '#F08C00'];
+    for (var i = 0; i < 160; i++) {
+      var d = document.createElement('div'), size = 6 + Math.random() * 8;
+      d.style.cssText = 'position:fixed;z-index:9999;pointer-events:none;top:-20px;left:' + (Math.random() * 100) + 'vw;width:' + size + 'px;height:' + (size * 0.5) + 'px;background:' + colors[i % colors.length] + ';border-radius:2px';
+      document.body.appendChild(d);
+      var a = d.animate([{ transform: 'translate(0,0) rotate(0deg)' }, { transform: 'translate(' + (Math.random() * 300 - 150) + 'px,' + (window.innerHeight + 60) + 'px) rotate(' + (Math.random() * 1440 - 720) + 'deg)' }],
+        { duration: 2200 + Math.random() * 2200, delay: Math.random() * 500, easing: 'cubic-bezier(.25,.6,.45,1)' });
+      a.onfinish = (function (el) { return function () { if (el.parentNode) el.parentNode.removeChild(el); }; })(d);
+    }
+  }
   function viewHome() {
     var tile = function (href, cls, icon, iconBg, title, sub) {
       return '<a class="tile ' + cls + '" href="' + href + '"><span class="ic" style="' + iconBg + '">' + icon + '</span><div><b>' + title + '</b><span>' + sub + '</span></div></a>';
@@ -602,7 +665,7 @@
       var tick = function () {
         idx = (idx + 1) % list.length; show(list, idx); steps--;
         if (steps > 0) { delay = delay * 1.18; setTimeout(tick, delay); return; }
-        var w = list[idx]; st.winners.push(w);
+        var w = list[idx]; st.winners.push(w); confetti();
         $('#dReel', m).style.boxShadow = '0 0 0 4px #F4C842, 0 0 40px rgba(244,200,66,.8)';
         $('#dGo', m).disabled = false; $('#dGo', m).textContent = '🎲 Draw again';
         $('#dWin', m).innerHTML = '<b>Winners</b><ol style="margin:6px 0 0 20px">' + st.winners.map(function (x) { return '<li>' + esc(x.name) + ' <span class="muted small">· chest ' + esc(x.chest) + '</span></li>'; }).join('') + '</ol>';
@@ -1074,7 +1137,7 @@
       fld('Volunteer name', 'name', 'autocomplete="name" required') + fld('Phone number', 'phone', 'type="tel" inputmode="tel" required') +
       fld('Check-in code', 'code', 'type="password" inputmode="numeric" autocomplete="off" required'), 'Open check-in desk');
     view.innerHTML = head('Check-in desk', 'Check In', 'Search by chest number, name or phone. You can mark attendance and add notes — registration details stay locked.', s) +
-      '<div class="stats" id="vStats"></div>' + secSeg(V.sec, 'vSec') + '<div class="bigsearch" style="margin-bottom:12px"><input class="in" id="vq" type="search" inputmode="search" placeholder="Chest no., name or phone" value="' + esc(V.q) + '" autocomplete="off"></div>' +
+      '<div id="callBox"></div><div class="stats" id="vStats"></div>' + secSeg(V.sec, 'vSec') + '<div class="bigsearch" style="margin-bottom:12px"><input class="in" id="vq" type="search" inputmode="search" placeholder="Chest no., name or phone" value="' + esc(V.q) + '" autocomplete="off"></div>' +
       '<div class="row" style="margin-bottom:14px"><div class="seg" id="vShow">' + [['', 'All'], [AB.PRESENT, 'Present'], [AB.ABSENT, 'Not Present'], [AB.CHECKED_OUT, 'Checked out'], ['walk', 'Not registered']].map(function (x) {
         return '<button data-show="' + x[0] + '" class="' + (V.show === x[0] ? 'on' : '') + '">' + x[1] + '</button>';
       }).join('') + '</div><span class="count grow" id="vCount" style="margin:0;text-align:right"></span></div>' +
@@ -1370,6 +1433,7 @@
     };
     var baseClick = view.onclick;
     view.onclick = function (e) {
+      var cl = e.target.closest('[data-call]'); if (cl) { callChild(cl, s, J.program); return; }
       var ap = e.target.closest('[data-applyteam]');
       if (ap) {
         var tl = ap.dataset.applyteam, inp = $('[data-teamscore="' + tl + '"]'), v = inp && inp.value;
@@ -1420,7 +1484,7 @@
           (team ? '<select class="pill-sel" data-team="' + esc(a.chest) + '" aria-label="Team for chest ' + esc(a.chest) + '" style="background-color:#E3F1FF;color:#1F5FAE">' +
             '<option value="">No team</option>' + TEAM_LETTERS.map(function (t) { return '<option value="' + t + '"' + (J.teams[a.chest] === t ? ' selected' : '') + '>Team ' + t + '</option>'; }).join('') + '</select>' : '') +
           '</div>' + (m ? '<div class="small jsaved" style="margin-top:4px;color:var(--ok)">✓ saved ' + esc(m.score) + (m.team ? ' · Team ' + esc(m.team) : '') + '</div>' : '') +
-          '<div style="margin-top:6px">' + entryDoneBtn(a) + '</div></div>' +
+          '<div class="row" style="margin-top:6px;gap:6px">' + entryDoneBtn(a) + (entryDone(a) ? '' : '<button type="button" class="btn sm" style="background:#FFF1D6;color:#8A5A00;border:0" data-call="' + esc(a.chest) + '">📣 Call</button>') + '</div></div>' +
         (J.marks ? '<input class="in score" data-score="' + esc(a.chest) + '" type="number" inputmode="decimal" min="0" max="100" step="0.5" placeholder="/100" value="' + (m ? esc(m.score) : '') + '" aria-label="Score for chest ' + esc(a.chest) + '">' +
         '<input class="in rm" data-remarks="' + esc(a.chest) + '" placeholder="Remarks (optional)" value="' + (m ? esc(m.remarks) : '') + '" maxlength="200">' : '') + '</div>';
     }).join('') + jRest(rest) : rest.length ? '<div class="empty">Nobody is checked in and confirmed for ' + esc(J.program) + ' yet.</div>' + jRest(rest) : '<div class="empty">No participants for ' + esc(J.program) + ' · ' + esc(J.gender) + (J.group ? ' · ' + esc(J.group) : '') + (J.selectedOnly ? ' (selected only)' : '') + '.</div>';
@@ -1966,6 +2030,6 @@
     toast('Exported ' + tab + ' (' + (rows || []).length + ' rows)');
   }
 
-  var VIEWS = { draw: viewDraw, home: viewHome, register: viewRegister, scoreboard: viewScoreboard, teacher: viewTeacher, volunteer: viewVolunteer, judge: viewJudge, admin: viewAdmin };
+  var VIEWS = { stage: viewStage, draw: viewDraw, home: viewHome, register: viewRegister, scoreboard: viewScoreboard, teacher: viewTeacher, volunteer: viewVolunteer, judge: viewJudge, admin: viewAdmin };
   route();
 })();
