@@ -1288,7 +1288,7 @@
   // =====================================================================
   // 5. JUDGE SCORING
   // =====================================================================
-  var J = { gender: 'Boys', group: '', selectedOnly: false, program: '', dirty: false, teams: {} };
+  var J = { gender: 'Boys', group: '', selectedOnly: false, program: '', dirty: false, teams: {}, marks: false };
   var TEAM_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
   function viewJudge() {
     var s = sessFor('judge');
@@ -1313,18 +1313,19 @@
       (cat === 'Sports' ? '<span></span>' : '<label class="pick' + (J.selectedOnly ? ' on' : '') + '" style="min-height:46px"><input type="checkbox" id="jSel"' + (J.selectedOnly ? ' checked' : '') + '>Selected for program only</label>') + '</div>' +
       (AB.isTeam(program) ? '<div class="notice info" style="margin:0 0 12px">Team program: put each chest number in a team, type the team\'s score below and press <b>Apply</b> — every member gets the same score. You can still change any single score by hand.</div><div id="jTeams"></div>' : '') +
       '<div id="jCi"></div><div class="list" id="jList"><div class="loading"><span class="spin dark"></span></div></div>' +
-      '<div class="savebar"><span class="grow" id="jSum"></span><button class="btn gold" id="jSave">Submit scores</button></div>';
+      '<div class="savebar"><span class="grow" id="jSum"></span><button class="btn ' + (J.marks ? 'ghost' : 'gold') + '" id="jMarks">' + (J.marks ? 'Hide marks' : '✏️ Add marks') + '</button>' + (J.marks ? '<button class="btn gold" id="jSave">Submit scores</button>' : '') + '</div>';
     view.onclick = function (e) {
       var g = e.target.closest('[data-g]'); if (g && !g.disabled) { J.gender = g.dataset.g; viewJudge(); return; }
       var st = e.target.closest('[data-done]'); if (st) { setProgramStatus(st, s, J.program, J.gender, st.dataset.done, st.dataset.to); return; }
       var md = e.target.closest('[data-markdone]'); if (md) { judgeComplete(md, s); return; }
       if (e.target.closest('#jSave')) saveScores(s);
+      if (e.target.closest('#jMarks')) { if (J.marks && J.dirty && !confirm('Hide marks? Unsaved scores will be lost.')) return; J.marks = !J.marks; J.dirty = false; viewJudge(); return; }
       var tv = e.target.closest('[data-tview]'); if (tv) { if (J.dirty && !confirm('Discard unsaved scores?')) return; J.dirty = false; T.view = tv.dataset.tview; location.hash = '#teacher'; return; }
     };
     view.onchange = function (e) {
       if (e.target.id === 'jGroup') { J.group = e.target.value; paintJudge(); }
       if (e.target.id === 'jSel') { J.selectedOnly = e.target.checked; e.target.parentNode.classList.toggle('on', J.selectedOnly); paintJudge(); }
-      if (e.target.id === 'jProg') { if (J.dirty && !confirm('Discard unsaved scores?')) { e.target.value = J.program; return; } J.program = e.target.value; J.dirty = false; J.teams = {}; viewJudge(); }
+      if (e.target.id === 'jProg') { if (J.dirty && !confirm('Discard unsaved scores?')) { e.target.value = J.program; return; } J.program = e.target.value; J.dirty = false; J.teams = {}; J.marks = false; viewJudge(); }
     };
     view.oninput = function (e) { if (e.target.dataset.score != null || e.target.dataset.remarks != null) { J.dirty = true; paintJudgeSum(); } };
     var baseChange = view.onchange;
@@ -1377,14 +1378,14 @@
       var m = myScore(a.chest), sep = '';
       var cg = AB.compGroup(a);
       if (cg !== lastGroup) { lastGroup = cg; sep = groupHead(J.program, J.gender, cg); }
-      return sep + '<div class="jrow' + (m ? ' saved' : '') + '"><span class="chest lg">' + esc(a.chest) + '</span>' +
+      return sep + '<div class="jrow' + (m ? ' saved' : '') + '"' + (J.marks ? '' : ' style="grid-template-columns:auto 1fr"') + '><span class="chest lg">' + esc(a.chest) + '</span>' +
         '<div>' + (a.name ? '<div style="font-weight:700;margin-bottom:4px">' + esc(a.name) + '</div>' : '') + '<div class="row" style="gap:6px">' + ci(a.chest, a.checkin) + attPill(a) +
           (team ? '<select class="pill-sel" data-team="' + esc(a.chest) + '" aria-label="Team for chest ' + esc(a.chest) + '" style="background-color:#E3F1FF;color:#1F5FAE">' +
             '<option value="">No team</option>' + TEAM_LETTERS.map(function (t) { return '<option value="' + t + '"' + (J.teams[a.chest] === t ? ' selected' : '') + '>Team ' + t + '</option>'; }).join('') + '</select>' : '') +
           '</div>' + (m ? '<div class="small" style="margin-top:4px;color:var(--ok)">saved ' + esc(m.score) + (m.team ? ' · Team ' + esc(m.team) : '') + '</div>' : '') +
           '<div style="margin-top:6px">' + entryDoneBtn(a) + '</div></div>' +
-        '<input class="in score" data-score="' + esc(a.chest) + '" type="number" inputmode="decimal" min="0" max="100" step="0.5" placeholder="/100" value="' + (m ? esc(m.score) : '') + '" aria-label="Score for chest ' + esc(a.chest) + '">' +
-        '<input class="in rm" data-remarks="' + esc(a.chest) + '" placeholder="Remarks (optional)" value="' + (m ? esc(m.remarks) : '') + '" maxlength="200"></div>';
+        (J.marks ? '<input class="in score" data-score="' + esc(a.chest) + '" type="number" inputmode="decimal" min="0" max="100" step="0.5" placeholder="/100" value="' + (m ? esc(m.score) : '') + '" aria-label="Score for chest ' + esc(a.chest) + '">' +
+        '<input class="in rm" data-remarks="' + esc(a.chest) + '" placeholder="Remarks (optional)" value="' + (m ? esc(m.remarks) : '') + '" maxlength="200">' : '') + '</div>';
     }).join('') + jRest(rest) : rest.length ? '<div class="empty">Nobody is checked in and confirmed for ' + esc(J.program) + ' yet.</div>' + jRest(rest) : '<div class="empty">No participants for ' + esc(J.program) + ' · ' + esc(J.gender) + (J.group ? ' · ' + esc(J.group) : '') + (J.selectedOnly ? ' (selected only)' : '') + '.</div>';
     paintTeamBar();
     paintJudgeSum();
@@ -1480,7 +1481,8 @@
       J.dirty = $$('[data-score]').some(function (x) { var m = myScore(x.dataset.score); return x.value !== (m ? String(m.score) : ''); });
       paintJudgeSum();
     };
-    if (md.dataset.to !== '1' || !a || v === '') { markDone(md, s, repaint); return; }
+    var done = function () { repaint(); if (md.dataset.to === '1') autoComplete(s); };
+    if (md.dataset.to !== '1' || !a || v === '') { markDone(md, s, done); return; }
     var n = Number(v);
     if (isNaN(n) || n < 0 || n > 100) { toast('Score must be between 0 and 100.', true); inp.focus(); return; }
     var rm = $('[data-remarks="' + a.chest + '"]');
@@ -1490,12 +1492,31 @@
       var me = sessFor('judge').name, row = { program: J.program, chest: a.chest, judge: me, score: n, remarks: rm ? rm.value : '', team: J.teams[a.chest] || '' };
       D.scores = (D.scores || []).filter(function (x) { return !(x.program === J.program && String(x.chest) === String(a.chest) && x.judge === me); }).concat([row]);
       md.disabled = false;
-      markDone(md, s, repaint);
+      markDone(md, s, done);
+    });
+  }
+  /** When every checked-in, confirmed child of an age group has finished, mark that program group Completed. */
+  function autoComplete(s) {
+    var by = {};
+    judgeEntries().forEach(function (a) { if (!notReady(a)) (by[AB.compGroup(a)] = by[AB.compGroup(a)] || []).push(a); });
+    Object.keys(by).forEach(function (g) {
+      var st = statusOf(J.program, J.gender, g);
+      if ((st && st.status === 'Completed') || !by[g].every(entryDone)) return;
+      api('setStatus', { token: s.token, program: J.program, section: J.gender, group: g, status: 'Completed' }).then(function (r) {
+        if (!r.ok) { toast(r.error, true); return; }
+        toast('All checked-in children done — ' + J.program + ' · ' + J.gender + ' · ' + g + ' marked Completed');
+        loadData(s).then(function () { if (current() === 'judge') { paintJudge(); } });
+      });
     });
   }
   function paintJudgeSum() {
     var inputs = $$('[data-score]'), filled = inputs.filter(function (i) { return i.value !== ''; }).length;
-    var el = $('#jSum'); if (el) el.innerHTML = '<b>' + inputs.length + '</b> participants · <b>' + filled + '</b> scored' + (J.dirty ? ' · <span style="color:var(--gold)">unsaved changes</span>' : '');
+    var el = $('#jSum');
+    if (!J.marks) {
+      var rd = judgeEntries().filter(function (a) { return !notReady(a); }), dn = rd.filter(entryDone).length;
+      if (el) el.innerHTML = '<b>' + rd.length + '</b> ready · <b>' + dn + '</b> completed · <b>' + (rd.length - dn) + '</b> pending';
+      return;
+    } if (el) el.innerHTML = '<b>' + inputs.length + '</b> participants · <b>' + filled + '</b> scored' + (J.dirty ? ' · <span style="color:var(--gold)">unsaved changes</span>' : '');
   }
   function saveScores(s) {
     var entries = [], bad = null;
